@@ -1,0 +1,12 @@
+{
+  "libusb0_release": "https://github.com/mcuee/libusb-win32/releases/download/release_1.4.0.2/libusb-win32-bin-1.4.0.2.zip",
+  "archive_sha256": "00004c92cdb99be36e17fb2377165eb97e63b48ba895bfc04a642ea9c3e26d94",
+  "libraries": {
+    "libusb-1.0.dll": "62ccefaf3f99dc46f6739f803391958cf77c8bc9cb5cf44acda8512709a404db",
+    "libusb0.dll": "0cd18719d5701e9cc642fc93a83f13830931d6f29f664fedbdf212bcb7c349bd"
+  },
+  "sources": {
+    "libusb-win32-source-1.4.0.2.zip": "https://codeload.github.com/mcuee/libusb-win32/zip/refs/tags/release_1.4.0.2",
+    "libusb-source-1.0.30.tar.gz": "https://codeload.github.com/libusb/libusb/tar.gz/refs/tags/v1.0.30"
+  }
+}

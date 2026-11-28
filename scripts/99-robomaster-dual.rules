@@ -1,0 +1,6 @@
+# USB ID selected by the original RoboMasterClient DeviceInfo.GetDjiSerialPort.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="fff0", ATTRS{idProduct}=="0008", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1", SYMLINK+="dt07-%k"
+# RoboMaster VT13: MI_00 video via libusb; MI_02 control via cdc_acm.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="1020", GROUP="dialout", MODE="0660", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# Keep the old symlink as a compatibility alias for existing launch commands.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="1020", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1", SYMLINK+="vt13-%k", SYMLINK+="rcn3-%k"

@@ -1,0 +1,41 @@
+# Python environments and generated files
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Local work and build output
+/work/
+/outputs/
+/build/
+/dist/
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Tests and verification artifacts are intentionally not published
+/tests/
+**/test_*.py
+**/verify*.py
+**/validation*/
+*.log
+*.jsonl
+*.hevc
+*.h265
+*.mp4
+ui-settings.json
+
+# Local credentials
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
