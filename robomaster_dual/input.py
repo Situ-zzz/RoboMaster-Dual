@@ -8,12 +8,17 @@ from .protocol import InputState, NEUTRAL
 
 class InputBuffer:
     def __init__(self, gain: float = 1.0, invert_y: bool = True,
-                 wheel_gain: float = 100.0, watchdog: float = 0.25):
-        for name, value in (("gain", gain), ("wheel_gain", wheel_gain),
-                            ("watchdog", watchdog)):
-            if not math.isfinite(value) or value <= 0:
+                 wheel_gain: float = 100.0, watchdog: float = 0.25,
+                 *, gain_y: float | None = None):
+        checks = [("gain", gain), ("wheel_gain", wheel_gain),
+                  ("watchdog", watchdog)]
+        if gain_y is not None:
+            checks.append(("gain_y", gain_y))
+        for name, value in checks:
+            if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
-        self.gain = gain
+        self.gain_x = float(gain)
+        self.gain_y = float(gain if gain_y is None else gain_y)
         self.invert_y = invert_y
         self.wheel_gain = wheel_gain
         self.watchdog = watchdog
@@ -26,6 +31,19 @@ class InputBuffer:
         self._mouse = [0.0, 0.0, 0.0]
         self._heartbeat = 0.0
         self.watchdog_trips = 0
+
+    @property
+    def gain(self) -> float:
+        return self.gain_x
+
+    @gain.setter
+    def gain(self, value: float) -> None:
+        if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+            raise ValueError("gain must be finite and positive")
+        gain_value = float(value)
+        with self._lock:
+            self.gain_x = gain_value
+            self.gain_y = gain_value
 
     @property
     def active(self) -> bool:
@@ -94,8 +112,8 @@ class InputBuffer:
     def motion(self, dx: float, dy: float) -> None:
         with self._lock:
             if self._active and math.isfinite(dx) and math.isfinite(dy):
-                self._mouse[0] += dx * self.gain
-                self._mouse[1] += dy * self.gain * (-1 if self.invert_y else 1)
+                self._mouse[0] += dx * self.gain_x
+                self._mouse[1] += dy * self.gain_y * (-1 if self.invert_y else 1)
 
     def wheel(self, vertical: float) -> None:
         with self._lock:

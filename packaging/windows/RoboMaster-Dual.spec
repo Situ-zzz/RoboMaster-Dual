@@ -49,6 +49,7 @@ exe_common = dict(
     upx=False,
     disable_windowed_traceback=False,
     contents_directory="_internal",
+    icon=str(windows_dir / "robomaster-dual.ico"),
     version=str(windows_dir / "version_info.txt"),
     manifest=str(windows_dir / "app.manifest"),
 )

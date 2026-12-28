@@ -4,13 +4,27 @@ import QtQuick.Layouts
 Item {
     id: pane
     property string gainDraft: ""
+    property string gainYDraft: ""
     property string wheelDraft: ""
     property bool invertDraft: true
+    property bool linkGainDraft: true
     property bool wasOpen: false
+    function formatNum(v, decimals) {
+        var n = Number(v)
+        if (!isFinite(n)) return ""
+        return Number(n.toFixed(decimals)).toString()
+    }
+    function parsedOr(text, fallback, lo, hi) {
+        var n = Number(text)
+        if (!isFinite(n)) return fallback
+        return Math.max(lo, Math.min(hi, n))
+    }
     function resetInputDraft() {
-        gainDraft = AppState.value.gain
+        gainDraft = AppState.value.gainX || AppState.value.gain
+        gainYDraft = AppState.value.gainY || gainDraft
         wheelDraft = AppState.value.wheel
         invertDraft = AppState.value.invertY
+        linkGainDraft = AppState.value.linkGain
     }
     Component.onCompleted: resetInputDraft()
     Connections {
@@ -95,44 +109,275 @@ Item {
                 }
             }
             ColumnLayout {
-                visible: AppState.value.tab === "input"; Layout.fillWidth: true; spacing: 16
+                visible: AppState.value.tab === "input"; Layout.fillWidth: true; spacing: 14
                 LabelText { text: "鼠标与滚轮"; font.weight: Font.DemiBold }
-                LabelText { text: "鼠标移动倍率"; color: Theme.muted; font.pixelSize: 12 }
-                Field { id: gain; objectName: "gainField"; Layout.fillWidth: true; text: pane.gainDraft; onTextEdited: pane.gainDraft = text; inputMethodHints: Qt.ImhFormattedNumbersOnly; Accessible.name: "鼠标移动倍率" }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout { Layout.fillWidth: true; spacing: 3; LabelText { Layout.fillWidth: true; text: "锁定 X / Y 轴同步" } LabelText { Layout.fillWidth: true; text: "关闭后可分别调校偏航与俯仰灵敏度"; color: Theme.muted; font.pixelSize: 11 } }
+                    Toggle { id: linkGainToggle; objectName: "linkGainToggle"; checked: pane.linkGainDraft; onToggled: { pane.linkGainDraft = checked; if (checked) pane.gainYDraft = pane.gainDraft } Accessible.name: "锁定 X / Y 轴同步" }
+                }
+                LabelText { text: pane.linkGainDraft ? "鼠标移动倍率" : "X 轴倍率（偏航）"; color: Theme.muted; font.pixelSize: 12 }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 10
+                    ValueSlider {
+                        id: gainSlider
+                        objectName: "gainSlider"
+                        Layout.fillWidth: true
+                        from: 0.1; to: 5.0; stepSize: 0.05
+                        value: pane.parsedOr(pane.gainDraft, 1.0, 0.1, 5.0)
+                        onMoved: {
+                            pane.gainDraft = pane.formatNum(value, 2)
+                            if (pane.linkGainDraft) pane.gainYDraft = pane.gainDraft
+                        }
+                    }
+                    Field {
+                        id: gain
+                        objectName: "gainField"
+                        Layout.preferredWidth: 82
+                        text: pane.gainDraft
+                        onTextEdited: {
+                            pane.gainDraft = text
+                            if (pane.linkGainDraft) pane.gainYDraft = text
+                        }
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        Accessible.name: "鼠标移动倍率"
+                    }
+                }
+                LabelText { visible: !pane.linkGainDraft; text: "Y 轴倍率（俯仰）"; color: Theme.muted; font.pixelSize: 12 }
+                RowLayout {
+                    visible: !pane.linkGainDraft
+                    Layout.fillWidth: true; spacing: 10
+                    ValueSlider {
+                        id: gainYSlider
+                        objectName: "gainYSlider"
+                        Layout.fillWidth: true
+                        from: 0.1; to: 5.0; stepSize: 0.05
+                        value: pane.parsedOr(pane.gainYDraft, 1.0, 0.1, 5.0)
+                        onMoved: pane.gainYDraft = pane.formatNum(value, 2)
+                    }
+                    Field {
+                        id: gainY
+                        objectName: "gainYField"
+                        Layout.preferredWidth: 82
+                        text: pane.gainYDraft
+                        onTextEdited: pane.gainYDraft = text
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        Accessible.name: "Y 轴灵敏度倍率"
+                    }
+                }
                 LabelText { text: "滚轮每格数值"; color: Theme.muted; font.pixelSize: 12 }
-                Field { id: wheel; objectName: "wheelField"; Layout.fillWidth: true; text: pane.wheelDraft; onTextEdited: pane.wheelDraft = text; inputMethodHints: Qt.ImhFormattedNumbersOnly; Accessible.name: "滚轮每格数值" }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 10
+                    ValueSlider {
+                        id: wheelSlider
+                        objectName: "wheelSlider"
+                        Layout.fillWidth: true
+                        from: 10; to: 500; stepSize: 5
+                        value: pane.parsedOr(pane.wheelDraft, 100, 10, 500)
+                        onMoved: pane.wheelDraft = pane.formatNum(value, 0)
+                    }
+                    Field {
+                        id: wheel
+                        objectName: "wheelField"
+                        Layout.preferredWidth: 82
+                        text: pane.wheelDraft
+                        onTextEdited: pane.wheelDraft = text
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        Accessible.name: "滚轮每格数值"
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
                     ColumnLayout { Layout.fillWidth: true; spacing: 4; LabelText { Layout.fillWidth: true; text: "反转 Y 轴" } LabelText { Layout.fillWidth: true; text: "开启后，向上移动为正"; color: Theme.muted; font.pixelSize: 12 } }
                     Toggle { id: invert; objectName: "invertToggle"; checked: pane.invertDraft; onToggled: pane.invertDraft = checked; Accessible.name: "反转 Y 轴" }
                 }
-                ActionButton { objectName: "applyInput"; text: "应用输入参数"; primary: true; Layout.fillWidth: true; onClicked: { bridge.applyInput(pane.gainDraft, pane.wheelDraft, pane.invertDraft); if (!AppState.value.noticeError) pane.resetInputDraft() } }
-                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
-                LabelText { text: "快捷操作"; font.weight: Font.DemiBold }
-                Repeater {
-                    model: [{key:"F8",label:"开始 / 停止控制"},{key:"Esc",label:"打开 / 关闭设置"},{key:"F9",label:"连接 / 断开图传"},{key:"F10",label:"页面全屏"},{key:"F11",label:"图传全屏"}]
-                    delegate: RowLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        LabelText { text: modelData.label; Layout.fillWidth: true; color: Theme.muted }
-                        Rectangle { width: Math.max(48, shortcutKey.implicitWidth + 18); height: 28; radius: 6; color: Theme.raised; border.color: Theme.border; LabelText { id: shortcutKey; anchors.centerIn: parent; text: modelData.key; font.pixelSize: 12 } }
+                ActionButton {
+                    objectName: "applyInput"
+                    text: "应用并保存输入参数"
+                    primary: true
+                    Layout.fillWidth: true
+                    onClicked: {
+                        bridge.applyInputAxes(pane.gainDraft, pane.gainYDraft, pane.wheelDraft, pane.invertDraft, pane.linkGainDraft)
+                        if (!AppState.value.noticeError) pane.resetInputDraft()
                     }
                 }
-                LabelText { Layout.fillWidth: true; text: "失焦、最小化或链路断开会立即释放控制。"; wrapMode: Text.Wrap; font.pixelSize: 12; color: Theme.muted }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+                RowLayout {
+                    Layout.fillWidth: true
+                    LabelText { text: "快捷键设置"; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    ActionButton { objectName: "resetShortcutsButton"; text: "恢复默认"; font.pixelSize: 12; implicitHeight: 30; onClicked: bridge.resetShortcuts() }
+                }
+                Repeater {
+                    model: [
+                        {id:"capture",label:"开始 / 停止控制",def:"F8"},
+                        {id:"settings",label:"打开 / 关闭设置",def:"Esc"},
+                        {id:"video",label:"连接 / 断开图传",def:"F9"},
+                        {id:"window_fullscreen",label:"页面全屏",def:"F10"},
+                        {id:"video_fullscreen",label:"图传全屏",def:"F11"},
+                        {id:"screenshot",label:"一键截图",def:"F12"},
+                        {id:"record_video",label:"开始 / 停止录屏",def:"F7"},
+                        {id:"telemetry",label:"实时性能浮层",def:"F6"}
+                    ]
+                    delegate: RowLayout {
+                        id: shortcutRow
+                        required property var modelData
+                        property bool listening: AppState.value.recordingShortcut === modelData.id
+                        property string boundKey: (AppState.value.shortcuts && AppState.value.shortcuts[modelData.id]) ? AppState.value.shortcuts[modelData.id] : modelData.def
+                        Layout.fillWidth: true
+                        spacing: 8
+                        LabelText { text: shortcutRow.modelData.label; Layout.fillWidth: true; color: Theme.muted; font.pixelSize: 13 }
+                        AbstractButton {
+                            id: keyCap
+                            objectName: "shortcut_" + shortcutRow.modelData.id
+                            hoverEnabled: true
+                            implicitHeight: 30
+                            implicitWidth: Math.max(66, shortcutKey.implicitWidth + 22)
+                            Accessible.name: shortcutRow.modelData.label + " 快捷键"
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: shortcutRow.listening ? "按下新快捷键，或按 Esc 取消" : "点击修改快捷键（默认 " + shortcutRow.modelData.def + "）"
+                            onClicked: bridge.startShortcutRecording(shortcutRow.modelData.id)
+                            contentItem: LabelText {
+                                id: shortcutKey
+                                horizontalAlignment: Text.AlignHCenter
+                                text: shortcutRow.listening ? "请按键…" : shortcutRow.boundKey
+                                font.pixelSize: 12
+                                font.weight: shortcutRow.listening ? Font.DemiBold : Font.Medium
+                                color: shortcutRow.listening ? Theme.accentInk : Theme.ink
+                            }
+                            background: Rectangle {
+                                radius: 7
+                                color: shortcutRow.listening ? Theme.accent : keyCap.hovered ? Theme.selected : Theme.raised
+                                border.color: shortcutRow.listening || keyCap.activeFocus ? Theme.accent : Theme.border
+                                border.width: shortcutRow.listening || keyCap.activeFocus ? 1.5 : 1
+                            }
+                        }
+                    }
+                }
+                LabelText { Layout.fillWidth: true; text: "点击按键框后直接按下新快捷键（Esc 取消）。为防赛场误触，禁止裸绑 WASD 等机器人控制键。"; wrapMode: Text.Wrap; elide: Text.ElideNone; font.pixelSize: 11; color: Theme.muted; lineHeight: 1.4 }
             }
             ColumnLayout {
-                visible: AppState.value.tab === "display"; Layout.fillWidth: true; spacing: 16
-                LabelText { text: "图传显示"; font.weight: Font.DemiBold }
+                visible: AppState.value.tab === "display"; Layout.fillWidth: true; spacing: 14
+                LabelText { text: "图传显示与解码"; font.weight: Font.DemiBold }
                 LabelText { text: "本地显示分辨率"; color: Theme.muted; font.pixelSize: 12 }
                 Choice { objectName: "qualityChoice"; Layout.fillWidth: true; model: ["原始分辨率", "540p · 均衡", "720p · 清晰", "1080p · 细节"]; currentIndex: AppState.value.quality; onActivated: bridge.setQuality(currentIndex) }
                 LabelText { text: "显示帧率上限"; color: Theme.muted; font.pixelSize: 12 }
                 Choice { objectName: "fpsChoice"; Layout.fillWidth: true; model: ["15 FPS", "30 FPS", "60 FPS"]; currentIndex: [15,30,60].indexOf(AppState.value.fps); onActivated: bridge.setFps([15,30,60][currentIndex]) }
+                LabelText { text: "画面填充模式"; color: Theme.muted; font.pixelSize: 12 }
+                Choice { objectName: "videoFitChoice"; Layout.fillWidth: true; model: ["等比完整（不裁切）", "裁切铺满（无黑边）"]; currentIndex: AppState.value.videoFit === "cover" ? 1 : 0; onActivated: bridge.setVideoFit(currentIndex === 1 ? "cover" : "contain") }
+                LabelText { text: "视频解码方式"; color: Theme.muted; font.pixelSize: 12 }
+                Choice {
+                    objectName: "decodeModeChoice"
+                    Layout.fillWidth: true
+                    model: ["自动（优先硬件解码）", "硬件解码（GPU）", "软件解码（CPU）"]
+                    currentIndex: ["auto", "hardware", "software"].indexOf(AppState.value.decodeMode)
+                    onActivated: bridge.setDecodeMode(["auto", "hardware", "software"][currentIndex])
+                }
+                LabelText {
+                    objectName: "decodeBackendStatus"
+                    Layout.fillWidth: true
+                    text: "当前生效：" + AppState.value.decodeLabel + (AppState.value.hwDecoders.length ? " · 可用硬解：" + AppState.value.hwDecoders.join(" / ") : " · 未检测到硬解后端")
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    font.pixelSize: 11
+                    color: AppState.value.decodeHardware ? Theme.good : Theme.muted
+                }
                 ActionButton { text: "请求图传关键帧"; symbol: "refresh"; Layout.fillWidth: true; onClicked: bridge.requestKeyframe() }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
-                    ActionButton { objectName: "settingsWindowFullscreen"; text: AppState.value.windowFullscreen && !AppState.value.fullscreen ? "退出页面全屏" : "页面全屏"; symbol: AppState.value.windowFullscreen && !AppState.value.fullscreen ? "compress" : "expand"; Layout.fillWidth: true; Accessible.description: "页面全屏 · F10"; onClicked: bridge.toggleWindowFullscreen() }
-                    ActionButton { objectName: "settingsFullscreen"; text: AppState.value.fullscreen ? "退出图传全屏" : "图传全屏"; symbol: AppState.value.fullscreen ? "compress" : "expand"; Layout.fillWidth: true; Accessible.description: "图传全屏 · F11"; onClicked: bridge.toggleVideoFullscreen() }
+                    ActionButton { objectName: "settingsWindowFullscreen"; text: AppState.value.windowFullscreen && !AppState.value.fullscreen ? "退出页面全屏" : "页面全屏"; symbol: AppState.value.windowFullscreen && !AppState.value.fullscreen ? "compress" : "expand"; Layout.fillWidth: true; Accessible.description: "页面全屏 · " + (AppState.value.shortcuts.window_fullscreen || "F10"); onClicked: bridge.toggleWindowFullscreen() }
+                    ActionButton { objectName: "settingsFullscreen"; text: AppState.value.fullscreen ? "退出图传全屏" : "图传全屏"; symbol: AppState.value.fullscreen ? "compress" : "expand"; Layout.fillWidth: true; Accessible.description: "图传全屏 · " + (AppState.value.shortcuts.video_fullscreen || "F11"); onClicked: bridge.toggleVideoFullscreen() }
+                }
+                ActionButton { objectName: "openCaptureDirButton"; symbol: "camera"; text: "打开截图与录像目录"; Layout.fillWidth: true; onClicked: bridge.openCaptureDir() }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+                LabelText { text: "遥测与辅助准星"; font.weight: Font.DemiBold }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout { Layout.fillWidth: true; spacing: 3; LabelText { Layout.fillWidth: true; text: "实时性能遥测浮层" } LabelText { Layout.fillWidth: true; text: "显示 FPS、码率、解码后端与发包率（" + (AppState.value.shortcuts.telemetry || "F6") + "）"; color: Theme.muted; font.pixelSize: 11 } }
+                    Toggle { objectName: "telemetryToggle"; checked: AppState.value.showTelemetry; Accessible.name: "实时性能遥测浮层"; onToggled: bridge.setShowTelemetry(checked) }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout { Layout.fillWidth: true; spacing: 3; LabelText { Layout.fillWidth: true; text: "调试辅助准星" } LabelText { Layout.fillWidth: true; text: "纯本地叠加参考线，支持大小与偏移微调"; color: Theme.muted; font.pixelSize: 11 } }
+                    Toggle {
+                        objectName: "crosshairToggle"
+                        checked: AppState.value.crosshair.enabled
+                        Accessible.name: "调试辅助准星"
+                        onToggled: bridge.setCrosshair(checked, AppState.value.crosshair.opacity, AppState.value.crosshair.offsetX, AppState.value.crosshair.offsetY, AppState.value.crosshair.color)
+                    }
+                }
+                ColumnLayout {
+                    visible: AppState.value.crosshair.enabled
+                    Layout.fillWidth: true
+                    spacing: 10
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 10
+                        LabelText { text: "准星颜色"; color: Theme.muted; font.pixelSize: 12; Layout.fillWidth: true }
+                        Repeater {
+                            model: ["#67e8f9", "#79d9b2", "#ff6b7a", "#ffffff"]
+                            delegate: AbstractButton {
+                                required property string modelData
+                                required property int index
+                                objectName: "crosshairColor_" + index
+                                implicitWidth: 24; implicitHeight: 24
+                                onClicked: bridge.setCrosshair(true, AppState.value.crosshair.opacity, AppState.value.crosshair.offsetX, AppState.value.crosshair.offsetY, modelData)
+                                background: Rectangle {
+                                    radius: 12
+                                    color: modelData
+                                    border.color: AppState.value.crosshair.color === modelData ? Theme.accent : Theme.border
+                                    border.width: AppState.value.crosshair.color === modelData ? 2.5 : 1
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        LabelText { text: "准星大小"; color: Theme.muted; font.pixelSize: 12; Layout.preferredWidth: 52 }
+                        ValueSlider {
+                            id: crosshairSizeSlider
+                            objectName: "crosshairSizeSlider"
+                            Layout.fillWidth: true
+                            from: 0.4; to: 3.0; stepSize: 0.05
+                            value: AppState.value.crosshair.scale
+                            onMoved: bridge.setCrosshairScale(value)
+                        }
+                        LabelText { text: Math.round(AppState.value.crosshair.scale * 100) + "%"; font.pixelSize: 11; color: Theme.muted; Layout.preferredWidth: 42; horizontalAlignment: Text.AlignRight }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        LabelText { text: "透明度"; color: Theme.muted; font.pixelSize: 12; Layout.preferredWidth: 52 }
+                        ValueSlider {
+                            Layout.fillWidth: true
+                            from: 0.1; to: 1.0; stepSize: 0.05
+                            value: AppState.value.crosshair.opacity
+                            onMoved: bridge.setCrosshair(true, value, AppState.value.crosshair.offsetX, AppState.value.crosshair.offsetY, AppState.value.crosshair.color)
+                        }
+                        LabelText { text: Math.round(AppState.value.crosshair.opacity * 100) + "%"; font.pixelSize: 11; color: Theme.muted; Layout.preferredWidth: 42; horizontalAlignment: Text.AlignRight }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        LabelText { text: "X 偏移"; color: Theme.muted; font.pixelSize: 12; Layout.preferredWidth: 52 }
+                        ValueSlider {
+                            Layout.fillWidth: true
+                            from: -120; to: 120; stepSize: 1
+                            value: AppState.value.crosshair.offsetX
+                            onMoved: bridge.setCrosshair(true, AppState.value.crosshair.opacity, Math.round(value), AppState.value.crosshair.offsetY, AppState.value.crosshair.color)
+                        }
+                        LabelText { text: AppState.value.crosshair.offsetX + "px"; font.pixelSize: 11; color: Theme.muted; Layout.preferredWidth: 42; horizontalAlignment: Text.AlignRight }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        LabelText { text: "Y 偏移"; color: Theme.muted; font.pixelSize: 12; Layout.preferredWidth: 52 }
+                        ValueSlider {
+                            Layout.fillWidth: true
+                            from: -120; to: 120; stepSize: 1
+                            value: AppState.value.crosshair.offsetY
+                            onMoved: bridge.setCrosshair(true, AppState.value.crosshair.opacity, AppState.value.crosshair.offsetX, Math.round(value), AppState.value.crosshair.color)
+                        }
+                        LabelText { text: AppState.value.crosshair.offsetY + "px"; font.pixelSize: 11; color: Theme.muted; Layout.preferredWidth: 42; horizontalAlignment: Text.AlignRight }
+                    }
+                    ActionButton { objectName: "resetCrosshairOffset"; text: "准星偏移归零"; font.pixelSize: 12; implicitHeight: 32; Layout.fillWidth: true; onClicked: bridge.resetCrosshairOffset() }
                 }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
                 LabelText { text: "个性外观"; font.weight: Font.DemiBold }

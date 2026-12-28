@@ -20,6 +20,9 @@ VIDEO_INTERFACE = 0
 VIDEO_ENDPOINT = 0x81
 READ_BYTES = 10240
 MAX_PARSER_BUFFER = 4 * 1024 * 1024
+DECODE_MODES = ("auto", "hardware", "software")
+_HW_FALLBACK_MESSAGE = "硬件解码不可用，已自动回退软件解码"
+_FILE_DEMO_MESSAGE = "离线 HEVC 文件演示；未连接图传设备"
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,7 @@ class VideoOptions:
     max_size: tuple[int, int] | None = (960, 540)
     file_fps: float = 30.0
     file_loop: bool = True
+    decode_mode: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,9 @@ class VideoStatus:
     message: str = ""
     source_width: int = 0
     source_height: int = 0
+    decode_mode: str = "auto"
+    decode_backend: str = "software"
+    decode_fallback: bool = False
 
 
 def discover_video_devices() -> list[dict]:
@@ -139,15 +146,126 @@ def open_usb_source(options: VideoOptions) -> UsbVideoSource:
         raise
 
 
-def _decoder():
+def _platform_hw_candidates() -> tuple[str, ...]:
+    if sys.platform == "win32":
+        return ("d3d11va", "dxva2", "cuda", "qsv")
+    if sys.platform.startswith("linux"):
+        return ("vaapi", "cuda", "qsv", "vulkan")
+    return ("videotoolbox",)
+
+
+def available_hw_decoders() -> list[str]:
+    """Return platform-ordered hardware decoders available in PyAV/FFmpeg."""
+    try:
+        from av.codec.hwaccel import hwdevices_available
+        available = set(hwdevices_available())
+    except Exception:
+        return []
+    return [device for device in _platform_hw_candidates() if device in available]
+
+
+def _import_av():
     try:
         import av
     except ImportError as error:
         raise RuntimeError("缺少 PyAV 视频解码器；请重新运行 install-ubuntu.sh") from error
+    return av
+
+
+def _hwaccel_class():
+    try:
+        from av.codec.hwaccel import HWAccel
+    except Exception:
+        return None
+    return HWAccel
+
+
+def _validate_decode_mode(decode_mode):
+    if not isinstance(decode_mode, str) or decode_mode not in DECODE_MODES:
+        raise ValueError(f"视频解码模式须为 {', '.join(DECODE_MODES)} 之一")
+
+
+def _cpu_decoder(av):
     codec = av.CodecContext.create("hevc", "r")
     codec.thread_count = 1
     codec.thread_type = "SLICE"
     return codec
+
+
+def _create_decoder(decode_mode: str = "auto", *, exclude_devices: set[str] | None = None):
+    """Create a PyAV HEVC decoder and return (codec, backend_name, is_fallback)."""
+    _validate_decode_mode(decode_mode)
+    av = _import_av()
+    if decode_mode == "software":
+        return _cpu_decoder(av), "software", False
+    excluded = set(exclude_devices) if exclude_devices else set()
+    hwaccel_cls = _hwaccel_class()
+    if hwaccel_cls is not None:
+        for device in available_hw_decoders():
+            if device in excluded:
+                continue
+            try:
+                hw = hwaccel_cls(device_type=device, allow_software_fallback=False)
+                codec = av.CodecContext.create("hevc", "r", hwaccel=hw)
+                return codec, device, False
+            except Exception:
+                continue
+    return _cpu_decoder(av), "software", decode_mode == "hardware"
+
+
+def _decoder(decode_mode: str = "software", preferred_device: str | None = None):
+    _validate_decode_mode(decode_mode)
+    av = _import_av()
+    if decode_mode == "software":
+        return _cpu_decoder(av)
+    if preferred_device:
+        hwaccel_cls = _hwaccel_class()
+        if hwaccel_cls is not None:
+            try:
+                hw = hwaccel_cls(device_type=preferred_device, allow_software_fallback=False)
+                return av.CodecContext.create("hevc", "r", hwaccel=hw)
+            except Exception:
+                pass
+        codec, _, _ = _create_decoder(decode_mode, exclude_devices={preferred_device})
+        return codec
+    codec, _, _ = _create_decoder(decode_mode)
+    return codec
+
+
+def _open_file_container(av, path: Path, decode_mode: str, *, exclude_devices: set[str] | None = None):
+    """Open an HEVC file with optional PyAV hardware acceleration."""
+    excluded = set(exclude_devices) if exclude_devices else set()
+    if decode_mode in ("auto", "hardware"):
+        hwaccel_cls = _hwaccel_class()
+        if hwaccel_cls is not None:
+            for device in available_hw_decoders():
+                if device in excluded:
+                    continue
+                stream = path.open("rb")
+                container = None
+                try:
+                    hw = hwaccel_cls(device_type=device, allow_software_fallback=False)
+                    container = av.open(stream, format="hevc", mode="r", hwaccel=hw)
+                    video = container.streams.video[0]
+                    if getattr(video.codec_context, "is_hwaccel", True) is False:
+                        container.close()
+                        stream.close()
+                        continue
+                    return stream, container, device, False
+                except Exception:
+                    if container is not None:
+                        try:
+                            container.close()
+                        except Exception:
+                            pass
+                    stream.close()
+    stream = path.open("rb")
+    try:
+        container = av.open(stream, format="hevc", mode="r")
+    except Exception:
+        stream.close()
+        raise
+    return stream, container, "software", decode_mode == "hardware"
 
 
 class VideoReceiver:
@@ -156,6 +274,7 @@ class VideoReceiver:
                  source_factory: Callable | None = None,
                  decoder_factory: Callable | None = None):
         self._validate_display_size(options.max_size)
+        _validate_decode_mode(options.decode_mode)
         if not math.isfinite(options.file_fps) or not 1 <= options.file_fps <= 120:
             raise ValueError("离线视频帧率须在 1–120 Hz")
         for value in (options.bus, options.address):
@@ -164,10 +283,11 @@ class VideoReceiver:
         self.options = options
         self._request_keyframe = request_keyframe
         self._source_factory = source_factory or (lambda: open_usb_source(options))
+        self._custom_decoder_factory = decoder_factory
         self._decoder_factory = decoder_factory or _decoder
         self._lock = threading.Lock()
         source = "file:" + str(options.source_file) if options.source_file else "USB 2ca3:1020"
-        self._status = VideoStatus(source=source)
+        self._status = VideoStatus(source=source, decode_mode=options.decode_mode)
         self._latest: VideoFrame | None = None
         self._stop = threading.Event()
         self._reset = threading.Event()
@@ -177,6 +297,8 @@ class VideoReceiver:
         self._thread: threading.Thread | None = None
         self._reader_thread: threading.Thread | None = None
         self._last_keyframe_request = 0.0
+        self._failed_hw_devices: set[str] = set()
+        self._mode_change = False
 
     @staticmethod
     def _validate_display_size(max_size):
@@ -189,6 +311,16 @@ class VideoReceiver:
         self._validate_display_size(max_size)
         with self._lock:
             self.options = replace(self.options, max_size=max_size)
+
+    def set_decode_mode(self, decode_mode: str):
+        """Switch HEVC decode mode live without restarting USB reception."""
+        _validate_decode_mode(decode_mode)
+        with self._lock:
+            self.options = replace(self.options, decode_mode=decode_mode)
+            self._failed_hw_devices.clear()
+            self._status = replace(self._status, decode_mode=decode_mode)
+            self._mode_change = True
+            self._reset.set()
 
     @property
     def status(self) -> VideoStatus:
@@ -290,15 +422,36 @@ class VideoReceiver:
         with self._lock:
             count = self._status.frames_decoded + decoded_count
             self._latest = VideoFrame(pixels, width, height, count, now)
+            if self.options.source_file:
+                message = self._status.message
+            elif self._status.decode_fallback:
+                message = _HW_FALLBACK_MESSAGE
+            else:
+                message = ""
             self._status = replace(self._status, phase="streaming", frames_decoded=count,
                                    last_frame=now, error="",
                                    source_width=frame.width, source_height=frame.height,
-                                   message=self._status.message if self.options.source_file else "")
+                                   message=message)
+
+    def _open_usb_decoder(self):
+        with self._lock:
+            self._reset.clear()
+            mode_changed = self._mode_change
+            self._mode_change = False
+            mode = self.options.decode_mode
+            excluded = set(self._failed_hw_devices)
+        if self._custom_decoder_factory is not None:
+            codec = self._custom_decoder_factory()
+            backend = "software" if mode == "software" else "custom"
+            return codec, mode, backend, False, mode_changed
+        codec, backend, fallback = _create_decoder(mode, exclude_devices=excluded)
+        return codec, mode, backend, fallback, mode_changed
 
     def _run_usb(self):
-        codec = self._decoder_factory()  # Fail before touching USB if decoding is unavailable.
+        codec, mode, backend, fallback, _ = self._open_usb_decoder()  # Fail before touching USB if decoding is unavailable.
+        self._set(decode_mode=mode, decode_backend=backend, decode_fallback=fallback)
         source = self._source_factory()
-        self._set(phase="waiting")
+        self._set(phase="waiting", message=_HW_FALLBACK_MESSAGE if fallback else "")
         self._reader_thread = threading.Thread(target=self._read, args=(source,),
                                                 name="vt13-video-usb", daemon=True)
         try:
@@ -318,11 +471,17 @@ class VideoReceiver:
                 # decodable picture. Recovery must not depend on an idle queue.
                 self._request_iframe()
             if self._reset.is_set():
-                self._reset.clear()
-                codec = self._decoder_factory()
+                codec, mode, backend, fallback, mode_changed = self._open_usb_decoder()
                 pending_bytes = 0
+                if fallback:
+                    message = _HW_FALLBACK_MESSAGE
+                elif mode_changed:
+                    message = "已切换视频解码模式，正在等待新的 I 帧"
+                else:
+                    message = "视频处理落后，已丢弃积压并等待新的 I 帧"
                 self._set(phase="waiting", resyncs=self.status.resyncs + 1,
-                          message="视频处理落后，已丢弃积压并等待新的 I 帧")
+                          decode_mode=mode, decode_backend=backend,
+                          decode_fallback=fallback, message=message)
                 self._request_iframe()
             try:
                 received_at, data = self._queue.get(timeout=0.1)
@@ -347,35 +506,87 @@ class VideoReceiver:
                         latest = frames[-1]
                         decoded_count += len(frames)
                 if latest is not None:
+                    if backend not in ("software", "custom") and getattr(codec, "is_hwaccel", True) is False:
+                        backend = "software"
+                        fallback = mode == "hardware"
+                        update = {"decode_backend": backend, "decode_fallback": fallback}
+                        if fallback:
+                            update["message"] = _HW_FALLBACK_MESSAGE
+                        self._set(**update)
                     self._publish(latest, decoded_count)
             except Exception:
                 self._set(decode_errors=self.status.decode_errors + 1)
+                if backend not in ("software", "custom"):
+                    with self._lock:
+                        self._failed_hw_devices.add(backend)
                 self._reset.set()
             if pending_bytes > MAX_PARSER_BUFFER:
                 self._reset.set()
 
     def _run_file(self):
-        try:
-            import av
-        except ImportError as error:
-            raise RuntimeError("缺少 PyAV 视频解码器；请重新运行 install-ubuntu.sh") from error
+        av = _import_av()
         path = Path(self.options.source_file).expanduser()
-        self._set(phase="waiting", message="离线 HEVC 文件演示；未连接图传设备")
+        self._set(phase="waiting", message=_FILE_DEMO_MESSAGE)
         deadline = time.monotonic()
         while not self._stop.is_set():
+            with self._lock:
+                self._reset.clear()
+                self._mode_change = False
+                mode = self.options.decode_mode
+                excluded = set(self._failed_hw_devices)
             before = self.status.frames_decoded
             offset = self.status.bytes_received
-            with path.open("rb") as stream, av.open(stream, format="hevc", mode="r") as container:
-                video = container.streams.video[0]
-                video.codec_context.thread_count = 1
-                for frame in container.decode(video):
-                    if self._stop.is_set():
-                        return
-                    self._set(bytes_received=offset + stream.tell())
-                    self._publish(frame)
-                    deadline = max(deadline + 1.0 / self.options.file_fps, time.monotonic())
-                    if self._stop.wait(max(0, deadline - time.monotonic())):
-                        return
+            stream, container, backend, fallback = _open_file_container(
+                av, path, mode, exclude_devices=excluded)
+            self._set(decode_mode=mode, decode_backend=backend, decode_fallback=fallback,
+                      message=_HW_FALLBACK_MESSAGE if fallback else _FILE_DEMO_MESSAGE)
+            reopen = False
+            try:
+                if self._reset.is_set():
+                    reopen = True
+                else:
+                    video = container.streams.video[0]
+                    if backend == "software":
+                        video.codec_context.thread_count = 1
+                    for frame in container.decode(video):
+                        if self._stop.is_set():
+                            return
+                        if backend != "software" and getattr(video.codec_context, "is_hwaccel", True) is False:
+                            backend = "software"
+                            fallback = mode == "hardware"
+                            self._set(decode_backend=backend, decode_fallback=fallback,
+                                      message=_HW_FALLBACK_MESSAGE if fallback else _FILE_DEMO_MESSAGE)
+                        self._set(bytes_received=offset + stream.tell())
+                        self._publish(frame)
+                        if self._reset.is_set():
+                            reopen = True
+                            break
+                        deadline = max(deadline + 1.0 / self.options.file_fps, time.monotonic())
+                        while not self._stop.is_set() and not self._reset.is_set():
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            if self._stop.wait(min(remaining, 0.02)):
+                                return
+                        if self._reset.is_set():
+                            reopen = True
+                            break
+            except Exception:
+                if backend != "software":
+                    self._set(decode_errors=self.status.decode_errors + 1)
+                    with self._lock:
+                        self._failed_hw_devices.add(backend)
+                    reopen = True
+                else:
+                    raise
+            finally:
+                try:
+                    container.close()
+                finally:
+                    stream.close()
+            if reopen:
+                deadline = time.monotonic()
+                continue
             if self.status.frames_decoded == before:
                 raise RuntimeError("该文件没有可解码的 HEVC 画面")
             if not self.options.file_loop:

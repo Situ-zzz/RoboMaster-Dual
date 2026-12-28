@@ -27,9 +27,9 @@ def main(argv=None) -> int:
     gui.add_argument("--rcn3-port", help=argparse.SUPPRESS)
     gui.add_argument("--baud", type=int, default=DEFAULT_BAUD)
     gui.add_argument("--rate", type=float, default=DEFAULT_RATE)
-    gui.add_argument("--gain", type=float, default=1.0, help="相对鼠标移动倍率")
-    gui.add_argument("--wheel-gain", type=float, default=100.0, help="滚轮每格对应数值")
-    gui.add_argument("--no-invert-y", action="store_true", help="屏幕向下移动为正（默认向上为正）")
+    gui.add_argument("--gain", type=float, default=None, help="相对鼠标移动倍率（覆盖已保存设置）")
+    gui.add_argument("--wheel-gain", type=float, default=None, help="滚轮每格对应数值（覆盖已保存设置）")
+    gui.add_argument("--no-invert-y", action="store_true", help="屏幕向下移动为正（覆盖已保存设置）")
     gui.add_argument("--demo", action="store_true", help="离线界面演示，不打开 USB")
     gui.add_argument("--record", help="将实际发送的原始帧追加到 JSONL 文件")
     gui.add_argument("--smoke-seconds", type=float, default=0, help=argparse.SUPPRESS)
@@ -64,9 +64,14 @@ def main(argv=None) -> int:
                 raise ValueError('界面自动检查必须与 --demo 一起使用')
             from .gui import App, Options
             options = Options(port=values.get("port"), baud=values.get("baud", DEFAULT_BAUD),
-                              rate=values.get("rate", DEFAULT_RATE), gain=values.get("gain", 1.0),
-                              wheel_gain=values.get("wheel_gain", 100.0),
-                              invert_y=not values.get("no_invert_y", False), demo=values.get("demo", False),
+                              rate=values.get("rate", DEFAULT_RATE),
+                              gain=1.0 if values.get("gain") is None else values["gain"],
+                              wheel_gain=100.0 if values.get("wheel_gain") is None else values["wheel_gain"],
+                              invert_y=not values.get("no_invert_y", False),
+                              gain_explicit=values.get("gain") is not None,
+                              wheel_gain_explicit=values.get("wheel_gain") is not None,
+                              invert_y_explicit=bool(values.get("no_invert_y", False)),
+                              demo=values.get("demo", False),
                               record=values.get("record"), smoke_seconds=values.get("smoke_seconds", 0),
                               profile=values.get("profile", "auto"),
                               video=not values.get("no_video", False) and values.get("profile", "auto") != "dt07",

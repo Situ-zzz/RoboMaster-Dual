@@ -2,7 +2,7 @@
 
 面向 **DT07 与 VT13** 的第三方 RoboMaster 桌面客户端，支持 Windows x64 和 Ubuntu。将键鼠控制、USB 图传与设备状态集中在一个窗口中。
 
-当前版本：**1.4.3** · Python 3.12+ · PySide6 / Qt Quick · MIT
+当前版本：**1.5.0** · Python 3.12+ · PySide6 / Qt Quick · MIT
 
 > 本项目不是 Robomaster 官方客户端。协议依据官方客户端的行为分析实现。
 
@@ -21,9 +21,12 @@
 ## 功能
 
 - **双设备自动路由**：DT07 优先，VT13 备用；图传连接独立于当前控制来源。
-- **USB 图传与全屏显示**：通过 PyUSB 接收 VT13 HEVC 码流，使用 PyAV 解码；只保留最新画面，避免旧帧堆积。支持图传画面无边框全屏显示（隐藏顶栏与底栏、保持原比例居中，非控制态悬浮控件自动淡出，控制态纯画面仅保留按键提示）。
+- **USB 图传、软硬解与全屏显示**：通过 PyUSB 接收 VT13 HEVC 码流，使用 PyAV 解码（支持「自动优先硬解 / 硬件解码 / 软件解码」实时热切换，Windows 优先 `d3d11va`/`dxva2`，Linux 优先 `vaapi`/`cuda`，不可用时自动安全回退软解）；支持等比完整/裁切铺满、页面全屏与无边框图传全屏。
+- **截图录屏、遥测与辅助准星**：后台异步一键 PNG 截图与 H.264 MP4 录屏（绝不阻塞控制与解码）；可选实时性能遥测浮层（FPS、码率、解码后端、重同步/错误计数、控制发包率）和可调颜色/大小/透明度/偏移的调试辅助准星。
+- **可自定义快捷键与参数持久化**：所有输入（含 X/Y 独立灵敏度滑块）、显示、准星、窗口尺寸及全部功能快捷键均自动持久化保存；支持在设置内直接点按修改各功能快捷键，并自动拦截裸绑机器人控制键防误触。
+- **分级状态提示与顶部快捷交互**：新增信息 / 链路切换警告 / 错误三级提示浮条（全屏控制态自动提示 DT07↔VT13 切换）；顶部 `DT07 / VT13` 状态胶囊支持悬停查串口与一键直达设备设置。
 - **原生键鼠输入**：Windows 使用 Raw Input，Ubuntu X11 / XWayland 使用 XInput 2.1+ 获取相对鼠标位移。
-- **现代桌面界面**：Qt Quick / QML、蓝色配色、太阳/月亮主题开关、平滑侧栏和分页动画，可开启“减少动画”。
+- **现代桌面界面**：Qt Quick / QML 无边框一体化顶栏（支持拖拽移动、双击最大化与边缘缩放）、专属应用图标、蓝色配色、太阳/月亮主题开关、平滑侧栏和分页动画，可开启“减少动画”。
 - **清晰的自适应布局**：原生字体与 SVG 图标，窗口默认 1280×800、最小 640×480；小窗口设置内容可滚动。
 - **控制释放机制**：打开设置、失焦、最小化、调整窗口尺寸、链路异常和退出时释放控制；保留 250ms 输入看门狗。
 - **可配置参数**：设备串口、鼠标倍率、滚轮倍率、Y 轴方向、图传显示尺寸及帧率上限。
@@ -45,16 +48,16 @@
 
 ### 下载发布版
 
-在 [v1.4.3 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.4.3) 下载对应系统的文件：
+在 [v1.5.0 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.5.0) 下载对应系统的文件：
 
 | 平台 | 下载 | 运行方式 |
 |---|---|---|
-| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.3/RoboMaster-Dual-Windows-x64-1.4.3.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
-| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.3/RoboMaster-Dual-Ubuntu-1.4.3.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
+| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.5.0/RoboMaster-Dual-Windows-x64-1.5.0.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
+| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.5.0/RoboMaster-Dual-Ubuntu-1.5.0.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
 
 Ubuntu 安装包不内置 Python 虚拟环境，首次安装需要联网下载系统和 Python 依赖。两个系统的发布包均不附带项目测试文件、验证日志或演示码流。
 
-可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.3/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
+可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.5.0/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
 
 ### 获取源码
 
@@ -105,13 +108,16 @@ bash launch.sh
 3. 在设置中检查串口和输入参数，应用修改后关闭设置。
 4. 按 `F8` 或点击“开始控制”捕获键鼠，再按 `F8` 停止。
 
-| 快捷键 | 操作 |
+| 默认快捷键 | 操作（均可在设置中自定义） |
 |---|---|
 | `F8` | 开始 / 停止控制 |
 | `Esc` | 打开 / 关闭设置 |
 | `F9` | 连接 / 断开图传 |
 | `F10` | 页面全屏 / 退出页面全屏（保留顶栏与底栏） |
 | `F11` | 图传画面全屏 / 退出图传全屏（非控制态也可双击图传区域） |
+| `F12` | 一键截图（保存 PNG 至系统图片目录） |
+| `F7` | 开始 / 停止录屏（保存 MP4 至系统图片目录） |
+| `F6` | 开启 / 关闭实时性能遥测浮层 |
 
 支持的协议键位为 `W S A D Shift Ctrl Q E R F G Z X C V B`，并发送鼠标相对移动、左右键和滚轮输入。
 
