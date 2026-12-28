@@ -2,7 +2,7 @@
 
 面向 **DT07 与 VT13** 的第三方 RoboMaster 桌面客户端，支持 Windows x64 和 Ubuntu。将键鼠控制、USB 图传与设备状态集中在一个窗口中。
 
-当前版本：**1.4.2** · Python 3.12+ · PySide6 / Qt Quick · MIT
+当前版本：**1.4.3** · Python 3.12+ · PySide6 / Qt Quick · MIT
 
 > 本项目不是 Robomaster 官方客户端。协议依据官方客户端的行为分析实现。
 
@@ -27,6 +27,7 @@
 - **清晰的自适应布局**：原生字体与 SVG 图标，窗口默认 1280×800、最小 640×480；小窗口设置内容可滚动。
 - **控制释放机制**：打开设置、失焦、最小化、调整窗口尺寸、链路异常和退出时释放控制；保留 250ms 输入看门狗。
 - **可配置参数**：设备串口、鼠标倍率、滚轮倍率、Y 轴方向、图传显示尺寸及帧率上限。
+- **GitHub 版本更新检测**：启动时自动在后台静默检查 GitHub 最新 Release（离线无打扰），发现更高版本时弹出升级提示，一键跳转 GitHub 发布页升级；也可在「设置 → 显示外观」手动点击「检查更新」。
 - **命令行工具**：查看串口、运行诊断、软件回环，以及离线生成和解析协议帧。
 
 默认自动路由如下：
@@ -44,16 +45,16 @@
 
 ### 下载发布版
 
-在 [v1.4.2 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.4.2) 下载对应系统的文件：
+在 [v1.4.3 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.4.3) 下载对应系统的文件：
 
 | 平台 | 下载 | 运行方式 |
 |---|---|---|
-| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.2/RoboMaster-Dual-Windows-x64-1.4.2.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
-| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.2/RoboMaster-Dual-Ubuntu-1.4.2.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
+| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.3/RoboMaster-Dual-Windows-x64-1.4.3.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
+| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.3/RoboMaster-Dual-Ubuntu-1.4.3.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
 
 Ubuntu 安装包不内置 Python 虚拟环境，首次安装需要联网下载系统和 Python 依赖。两个系统的发布包均不附带项目测试文件、验证日志或演示码流。
 
-可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.2/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
+可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.3/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
 
 ### 获取源码
 

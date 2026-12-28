@@ -9,7 +9,7 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl, Qt, QEvent, QRectF, QSizeF
-from PySide6.QtGui import QGuiApplication, QFont, QImage, QPainter, QCursor
+from PySide6.QtGui import QGuiApplication, QFont, QImage, QPainter, QCursor, QDesktopServices
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickPaintedItem, QQuickWindow, QSGRendererInterface
 from . import __version__
@@ -19,6 +19,7 @@ from .devices import discover
 from .input import InputBuffer
 from .protocol import DEFAULT_BAUD, DEFAULT_RATE, Key
 from .relative_input import relative_motion
+from .updater import LATEST_RELEASE_PAGE_URL, UpdateInfo, check_for_updates, safe_release_url
 
 VIDEO_QUALITIES = [('原始', None), ('540p', (960, 540)), ('720p', (1280, 720)), ('1080p', (1920, 1080))]
 DISPLAY_RATES = [15, 30, 60]
@@ -129,7 +130,17 @@ class Bridge(QObject):
                  'videoSize': f'{video.source_width} × {video.source_height}' if video and video.source_width else '',
                  'hasFrame': not owner.video_item.image.isNull() if owner.video_item else False,
                  'keyNames': list(status.state.keys) if status and owner.capture else [],
-                 'frames': status.frames if status else 0}
+                 'frames': status.frames if status else 0,
+                 'update': {
+                     'phase': owner.update_phase,
+                     'current': __version__,
+                     'latest': owner.update_latest,
+                     'url': owner.update_url,
+                     'message': owner.update_message,
+                     'bannerVisible': bool(owner.update_phase == 'available'
+                                           and not owner.update_banner_dismissed
+                                           and not owner.capture),
+                 }}
         if state != self.snapshot:
             self.snapshot = state
             self.changed.emit()
@@ -187,6 +198,18 @@ class Bridge(QObject):
         self.owner.toggle_window_fullscreen()
 
     @Slot()
+    def checkUpdates(self):
+        self.owner.check_updates(manual=True)
+
+    @Slot()
+    def openUpdateUrl(self):
+        self.owner.open_update_url()
+
+    @Slot()
+    def dismissUpdateBanner(self):
+        self.owner.dismiss_update_banner()
+
+    @Slot()
     def requestKeyframe(self):
         self.owner.request_keyframe()
 
@@ -225,7 +248,8 @@ class Bridge(QObject):
 
 
 class App(QObject):
-    def __init__(self, options: Options, controller_factory=None, motion_factory=None):
+    def __init__(self, options: Options, controller_factory=None, motion_factory=None,
+                 update_checker=None, url_opener=None):
         super().__init__()
         if sys.platform.startswith('linux') and os.environ.get('DISPLAY'):
             os.environ.setdefault('QT_QPA_PLATFORM', 'xcb')
@@ -255,6 +279,8 @@ class App(QObject):
             self._video_preload_error = str(error)
         self.controller_factory = controller_factory or DualController
         self.motion_factory = motion_factory or relative_motion
+        self.update_checker = update_checker or check_for_updates
+        self.url_opener = url_opener or (lambda url: QDesktopServices.openUrl(QUrl(url)))
         self.controller = self.video = self.motion = None
         preferences = load_preferences()
         self.theme = options.theme or preferences['theme']
@@ -277,6 +303,13 @@ class App(QObject):
         self._physical_buttons = set()
         self._ports_queue = queue.SimpleQueue()
         self._scan_thread = None
+        self._update_queue = queue.SimpleQueue()
+        self._update_thread = None
+        self.update_phase = 'idle'
+        self.update_latest = ''
+        self.update_url = LATEST_RELEASE_PAGE_URL
+        self.update_message = f'当前版本 v{__version__} · 点击检查 GitHub 更新'
+        self.update_banner_dismissed = False
         self.devices = []
         self.values = {'dt07_port': options.dt07_port or (options.port if options.profile == 'dt07' else '') or '',
                        'vt13_port': options.vt13_port or (options.port if options.profile != 'dt07' else '') or '',
@@ -364,6 +397,9 @@ class App(QObject):
             self.refresh()
             if self.options.video or self.options.video_file:
                 self.toggle_video()
+            if (not self.options.demo and not self.options.smoke_seconds
+                    and not os.environ.get('ROBOMASTER_NO_UPDATE_CHECK')):
+                self.check_updates(manual=False)
         except (ValueError, OSError, RuntimeError) as error:
             self.tell(str(error), True)
         if self.options.smoke_seconds:
@@ -399,6 +435,43 @@ class App(QObject):
                 self._ports_queue.put((None, str(error)))
         self._scan_thread = threading.Thread(target=scan, name='ui-port-inventory', daemon=True)
         self._scan_thread.start()
+
+    def check_updates(self, manual=True):
+        if self._closing or (self._update_thread and self._update_thread.is_alive()):
+            return
+        if manual:
+            self.update_phase = 'checking'
+            self.update_message = '正在连接 GitHub 检查最新版本…'
+            self.update_banner_dismissed = False
+            self.bridge.publish()
+        def worker():
+            try:
+                info = self.update_checker(__version__)
+                if not isinstance(info, UpdateInfo):
+                    raise TypeError('更新检查返回了无效结果')
+            except Exception as error:
+                info = UpdateInfo(phase='error', current_version=__version__,
+                                  release_url=LATEST_RELEASE_PAGE_URL,
+                                  message=f'检查更新失败：{error}')
+            self._update_queue.put((manual, info))
+        self._update_thread = threading.Thread(target=worker, name='ui-update-check', daemon=True)
+        self._update_thread.start()
+
+    def open_update_url(self):
+        url = safe_release_url(self.update_url)
+        if self.capture:
+            self.end_capture('正在打开 GitHub 发布页，控制已释放')
+        try:
+            opened = self.url_opener(url)
+            if opened is False:
+                raise RuntimeError('系统未能打开默认浏览器')
+        except Exception as error:
+            self.tell(f'无法打开 GitHub 页面：{error}', True)
+
+    def dismiss_update_banner(self):
+        if not self.update_banner_dismissed:
+            self.update_banner_dismissed = True
+            self.bridge.publish()
 
     def toggle_link(self, profile):
         if not self.controller or profile not in ('dt07', 'vt13'):
@@ -639,6 +712,17 @@ class App(QObject):
                 self.tell('串口枚举失败：'+error, True)
             else:
                 self.devices = devices
+        while not self._update_queue.empty():
+            manual, info = self._update_queue.get()
+            if info.phase == 'error' and not manual:
+                # Keep startup check silent when offline at competition venues.
+                continue
+            self.update_phase = info.phase
+            self.update_latest = info.latest_version
+            self.update_url = safe_release_url(info.release_url)
+            self.update_message = info.message
+            if info.phase == 'available':
+                self.update_banner_dismissed = False
         if self.controller:
             status = self.controller.status
             if self.capture and not status.switching and not status.active_source:

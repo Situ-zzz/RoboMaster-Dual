@@ -108,7 +108,20 @@ ApplicationWindow {
             }
             ActionButton { objectName: "videoButton"; symbol: "video"; text: window.width < 780 ? "" : AppState.value.videoRunning ? "断开图传" : "连接图传"; Accessible.name: "连接或断开图传"; Accessible.description: "图传 · F9"; onClicked: bridge.toggleVideo() }
             ThemeSwitch {}
-            ActionButton { objectName: "settingsButton"; symbol: "settings"; Accessible.name: "工作台设置"; Accessible.description: "设置 · Esc"; onClicked: bridge.toggleSettings() }
+            ActionButton {
+                objectName: "settingsButton"
+                symbol: "settings"
+                Accessible.name: "工作台设置"
+                Accessible.description: AppState.value.update.phase === "available" ? "设置 · 有新版本可用 · Esc" : "设置 · Esc"
+                onClicked: bridge.toggleSettings()
+                Rectangle {
+                    visible: AppState.value.update.phase === "available"
+                    width: 8; height: 8; radius: 4
+                    color: Theme.accent
+                    border.color: Theme.panel; border.width: 1
+                    anchors { top: parent.top; right: parent.right; topMargin: 6; rightMargin: 6 }
+                }
+            }
         }
     }
     Rectangle {
@@ -318,6 +331,51 @@ ApplicationWindow {
                 LabelText { text: AppState.value.source ? AppState.value.source.toUpperCase()+" 已就绪" : "等待可用链路"; font.pixelSize: 12; color: Theme.ink }
             }
             ActionButton { objectName: "captureButton"; text: AppState.value.capturing ? "停止控制  F8" : "开始控制  F8"; primary: !AppState.value.capturing; destructive: AppState.value.capturing; enabled: AppState.value.capturing || AppState.value.ready; implicitWidth: window.width < 800 ? 146 : 176; implicitHeight: 46; onClicked: bridge.toggleCapture() }
+        }
+    }
+    Rectangle {
+        id: updateBanner
+        objectName: "updateBanner"
+        anchors { horizontalCenter: parent.horizontalCenter; top: window.videoFullscreen ? parent.top : header.bottom; topMargin: window.videoFullscreen ? 58 : 10 }
+        width: Math.min(window.width - 32, updateRow.implicitWidth + 28)
+        height: 46
+        visible: AppState.value.update.bannerVisible && (!window.videoFullscreen || window.fullscreenHudVisible) && !AppState.value.noticeError
+        radius: 12
+        color: Theme.panel
+        border.color: Theme.accent
+        border.width: 1
+        z: 6
+        RowLayout {
+            id: updateRow
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 8
+            spacing: 10
+            Rectangle { width: 8; height: 8; radius: 4; color: Theme.accent }
+            LabelText {
+                id: updateBannerText
+                Layout.maximumWidth: Math.max(160, window.width - 260)
+                text: AppState.value.update.message
+                font.pixelSize: 13
+                font.weight: Font.Medium
+            }
+            ActionButton {
+                objectName: "updateBannerUpgrade"
+                text: "前往 GitHub 升级"
+                primary: true
+                font.pixelSize: 12
+                implicitHeight: 32
+                onClicked: bridge.openUpdateUrl()
+            }
+            ActionButton {
+                objectName: "updateBannerClose"
+                symbol: "close"
+                implicitWidth: 32
+                implicitHeight: 32
+                Accessible.name: "关闭更新提示"
+                Accessible.description: "暂不提示"
+                onClicked: bridge.dismissUpdateBanner()
+            }
         }
     }
     Rectangle {

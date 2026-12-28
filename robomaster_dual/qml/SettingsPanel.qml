@@ -44,7 +44,14 @@ Item {
                         required property var modelData
                         Layout.fillWidth: true; Layout.fillHeight: true
                         objectName: "tab_"+modelData.key
-                        contentItem: LabelText { text: modelData.label; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12; font.weight: Font.Medium; color: AppState.value.tab === modelData.key ? Theme.accent : Theme.muted }
+                        contentItem: Item {
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 5
+                                LabelText { text: modelData.label; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12; font.weight: Font.Medium; color: AppState.value.tab === modelData.key ? Theme.accent : Theme.muted }
+                                Rectangle { visible: modelData.key === "display" && AppState.value.update.phase === "available"; width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter; color: Theme.accent }
+                            }
+                        }
                         background: Rectangle { radius: 7; color: AppState.value.tab === modelData.key ? Theme.panel : "transparent"; border.color: parent.activeFocus ? Theme.accent : "transparent" }
                         onClicked: bridge.setTab(modelData.key)
                     }
@@ -140,6 +147,51 @@ Item {
                     Toggle { objectName: "reduceMotion"; checked: AppState.value.reduceMotion; Accessible.name: "减少动画"; onToggled: bridge.setReduceMotion(checked) }
                 }
                 LabelText { Layout.fillWidth: true; text: AppState.value.software ? "当前使用软件渲染，可通过正常启动恢复 GPU 渲染。" : "Qt Quick 原生渲染 · 自动适配显示缩放"; wrapMode: Text.Wrap; color: Theme.muted; font.pixelSize: 12 }
+                Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
+                RowLayout {
+                    Layout.fillWidth: true
+                    LabelText { text: "软件更新"; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    Rectangle {
+                        implicitWidth: versionPill.implicitWidth + 16
+                        implicitHeight: 24
+                        radius: 7
+                        color: AppState.value.update.phase === "available" ? Theme.selected : Theme.raised
+                        LabelText {
+                            id: versionPill
+                            anchors.centerIn: parent
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            color: AppState.value.update.phase === "available" ? Theme.accent : Theme.muted
+                            text: AppState.value.update.phase === "available" ? "新版本 v" + AppState.value.update.latest : "v" + AppState.value.version
+                        }
+                    }
+                }
+                LabelText {
+                    id: updateStatusLabel
+                    objectName: "updateStatusLabel"
+                    Layout.fillWidth: true
+                    text: AppState.value.update.message
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    font.pixelSize: 12
+                    color: AppState.value.update.phase === "error" ? Theme.danger : AppState.value.update.phase === "up_to_date" ? Theme.good : AppState.value.update.phase === "available" ? Theme.accent : Theme.muted
+                }
+                ActionButton {
+                    objectName: "checkUpdateButton"
+                    symbol: "refresh"
+                    text: AppState.value.update.phase === "checking" ? "正在检查更新…" : "检查更新"
+                    enabled: AppState.value.update.phase !== "checking"
+                    Layout.fillWidth: true
+                    onClicked: bridge.checkUpdates()
+                }
+                ActionButton {
+                    objectName: "settingsUpgradeButton"
+                    visible: AppState.value.update.phase === "available" || AppState.value.update.phase === "error"
+                    primary: AppState.value.update.phase === "available"
+                    text: AppState.value.update.phase === "available" ? "前往 GitHub 升级" : "打开 GitHub 发布页"
+                    Layout.fillWidth: true
+                    onClicked: bridge.openUpdateUrl()
+                }
             }
         }
     }
