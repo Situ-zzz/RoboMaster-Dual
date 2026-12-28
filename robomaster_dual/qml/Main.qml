@@ -148,7 +148,9 @@ ApplicationWindow {
                 visible: window.height > 600
                 Rectangle { width: 42; height: 24; radius: 6; color: "#1c2b42"; LabelText { anchors.centerIn: parent; text: "F9"; color: "#becfea"; font.pixelSize: 11 } }
                 LabelText { height: 24; text: "连接或断开图传"; color: "#95a9c7"; font.pixelSize: 12 }
-                Rectangle { width: 62; height: 24; radius: 6; color: "#1c2b42"; LabelText { anchors.centerIn: parent; text: "F10 / F11"; color: "#becfea"; font.pixelSize: 11 } }
+                Rectangle { width: 42; height: 24; radius: 6; color: "#1c2b42"; LabelText { anchors.centerIn: parent; text: "F10"; color: "#becfea"; font.pixelSize: 11 } }
+                LabelText { height: 24; text: "页面全屏"; color: "#95a9c7"; font.pixelSize: 12 }
+                Rectangle { width: 42; height: 24; radius: 6; color: "#1c2b42"; LabelText { anchors.centerIn: parent; text: "F11"; color: "#becfea"; font.pixelSize: 11 } }
                 LabelText { height: 24; text: window.videoFullscreen ? "退出图传全屏" : "图传全屏"; color: "#95a9c7"; font.pixelSize: 12 }
             }
         }
@@ -161,7 +163,7 @@ ApplicationWindow {
             hoverEnabled: window.videoFullscreen && !AppState.value.capturing
             acceptedButtons: Qt.LeftButton
             onPositionChanged: if (window.videoFullscreen && !AppState.value.capturing) window.wakeHud()
-            onDoubleClicked: if (!AppState.value.capturing && !AppState.value.settingsOpen) bridge.toggleFullscreen()
+            onDoubleClicked: if (!AppState.value.capturing && !AppState.value.settingsOpen) bridge.toggleVideoFullscreen()
         }
         RowLayout {
             id: topHud
@@ -190,7 +192,7 @@ ApplicationWindow {
             Rectangle {
                 visible: window.videoFullscreen && viewport.width >= 820
                 implicitWidth: shortcutHint.implicitWidth+22; implicitHeight: 30; radius: 8; color: "#b8142133"; border.color: "#2b3d57"
-                LabelText { id: shortcutHint; anchors.centerIn: parent; text: "F8 控制 · Esc 设置 · F10 / F11 或双击退出全屏"; color: "#9eb3d1"; font.pixelSize: 11 }
+                LabelText { id: shortcutHint; anchors.centerIn: parent; text: "F8 控制 · Esc 设置 · F10 页面全屏 · F11 或双击退出图传全屏"; color: "#9eb3d1"; font.pixelSize: 11 }
             }
             Rectangle { implicitWidth: quality.implicitWidth+22; implicitHeight: 30; radius: 8; color: "#c91c2a3e"; border.color: "#32425a"; LabelText { id: quality; anchors.centerIn: parent; text: ["原始","540p","720p","1080p"][AppState.value.quality]+" · "+AppState.value.fps+" FPS 上限"; color: "#aebfd8"; font.pixelSize: 11 } }
         }
@@ -201,7 +203,9 @@ ApplicationWindow {
             anchors { bottom: parent.bottom; left: parent.left; right: parent.right; margins: 18 }
             spacing: 10
             Rectangle {
-                visible: opacity > 0
+                id: statusBadge
+                objectName: "videoStatusBadge"
+                visible: AppState.value.hasFrame && opacity > 0
                 opacity: window.fullscreenHudVisible ? 1 : 0
                 Layout.maximumWidth: Math.max(160, viewport.width * 0.45)
                 implicitWidth: Math.min(Layout.maximumWidth, statusText.implicitWidth + (window.videoFullscreen ? 22 : 0))
@@ -213,7 +217,7 @@ ApplicationWindow {
                 LabelText {
                     id: statusText
                     anchors { verticalCenter: parent.verticalCenter; left: parent.left; right: parent.right; leftMargin: window.videoFullscreen ? 11 : 0; rightMargin: window.videoFullscreen ? 11 : 0 }
-                    text: AppState.value.hasFrame ? AppState.value.videoSize+"  ·  已解码 "+AppState.value.videoFrames+" 帧" : "DT07 优先控制  /  VT13 图传与备用控制"
+                    text: AppState.value.hasFrame ? AppState.value.videoSize+"  ·  已解码 "+AppState.value.videoFrames+" 帧" : ""
                     font.pixelSize: 11
                     color: window.videoFullscreen ? "#c2d3ec" : "#97abc8"
                 }
@@ -280,8 +284,8 @@ ApplicationWindow {
                     text: window.videoFullscreen ? "退出全屏" : (viewport.width >= 520 ? "图传全屏" : "")
                     implicitHeight: 34
                     Accessible.name: window.videoFullscreen ? "退出图传全屏" : "图传全屏"
-                    Accessible.description: (window.videoFullscreen ? "退出全屏" : "图传全屏") + " · F10 / F11"
-                    onClicked: bridge.toggleFullscreen()
+                    Accessible.description: (window.videoFullscreen ? "退出图传全屏" : "图传全屏") + " · F11"
+                    onClicked: bridge.toggleVideoFullscreen()
                 }
             }
         }
