@@ -2,7 +2,7 @@
 
 面向 **DT07 与 VT13** 的第三方 RoboMaster 桌面客户端，支持 Windows x64 和 Ubuntu。将键鼠控制、USB 图传与设备状态集中在一个窗口中。
 
-当前版本：**1.4.0** · Python 3.12+ · PySide6 / Qt Quick · MIT
+当前版本：**1.4.1** · Python 3.12+ · PySide6 / Qt Quick · MIT
 
 > 本项目不是 Robomaster 官方客户端。协议依据官方客户端的行为分析实现。
 
@@ -21,7 +21,7 @@
 ## 功能
 
 - **双设备自动路由**：DT07 优先，VT13 备用；图传连接独立于当前控制来源。
-- **USB 图传**：通过 PyUSB 接收 VT13 HEVC 码流，使用 PyAV 解码；只保留最新画面，避免旧帧堆积。
+- **USB 图传与全屏显示**：通过 PyUSB 接收 VT13 HEVC 码流，使用 PyAV 解码；只保留最新画面，避免旧帧堆积。支持图传画面无边框全屏显示（隐藏顶栏与底栏、保持原比例居中，非控制态悬浮控件自动淡出，控制态纯画面仅保留按键提示）。
 - **原生键鼠输入**：Windows 使用 Raw Input，Ubuntu X11 / XWayland 使用 XInput 2.1+ 获取相对鼠标位移。
 - **现代桌面界面**：Qt Quick / QML、蓝色配色、太阳/月亮主题开关、平滑侧栏和分页动画，可开启“减少动画”。
 - **清晰的自适应布局**：原生字体与 SVG 图标，窗口默认 1280×800、最小 640×480；小窗口设置内容可滚动。
@@ -44,16 +44,16 @@
 
 ### 下载发布版
 
-在 [v1.4.0 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.4.0) 下载对应系统的文件：
+在 [v1.4.1 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.4.1) 下载对应系统的文件：
 
 | 平台 | 下载 | 运行方式 |
 |---|---|---|
-| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.0/RoboMaster-Dual-Windows-x64-1.4.0.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
-| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.0/RoboMaster-Dual-Ubuntu-1.4.0.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
+| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.1/RoboMaster-Dual-Windows-x64-1.4.1.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
+| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.1/RoboMaster-Dual-Ubuntu-1.4.1.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
 
 Ubuntu 安装包不内置 Python 虚拟环境，首次安装需要联网下载系统和 Python 依赖。两个系统的发布包均不附带项目测试文件、验证日志或演示码流。
 
-可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.0/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
+可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.4.1/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
 
 ### 获取源码
 
@@ -109,7 +109,7 @@ bash launch.sh
 | `F8` | 开始 / 停止控制 |
 | `Esc` | 打开 / 关闭设置 |
 | `F9` | 连接 / 断开图传 |
-| `F10` | 切换全屏 |
+| `F10` / `F11` | 图传画面全屏 / 退出全屏（非控制态也可双击图传区域） |
 
 支持的协议键位为 `W S A D Shift Ctrl Q E R F G Z X C V B`，并发送鼠标相对移动、左右键和滚轮输入。
 

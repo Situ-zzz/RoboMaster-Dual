@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl, Qt, QEvent, QRectF
+from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl, Qt, QEvent, QRectF, QSizeF
 from PySide6.QtGui import QGuiApplication, QFont, QImage, QPainter, QCursor
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickPaintedItem, QQuickWindow, QSGRendererInterface
@@ -81,8 +81,8 @@ class VideoItem(QQuickPaintedItem):
 
     def paint(self, painter):
         painter.fillRect(self.boundingRect(), Qt.GlobalColor.black)
-        if not self.image.isNull():
-            size = self.image.size().scaled(int(self.width()), int(self.height()), Qt.AspectRatioMode.KeepAspectRatio)
+        if not self.image.isNull() and self.width() > 0 and self.height() > 0:
+            size = QSizeF(self.image.size()).scaled(self.width(), self.height(), Qt.AspectRatioMode.KeepAspectRatio)
             target = QRectF((self.width()-size.width())/2, (self.height()-size.height())/2, size.width(), size.height())
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self.smooth_scaling)
             painter.drawImage(target, self.image)
@@ -113,6 +113,7 @@ class Bridge(QObject):
                     'error': value.error if value else '', 'enabled': value.enabled if value else True}
         state = {'version': __version__, 'theme': owner.theme, 'reduceMotion': owner.reduce_motion,
                  'software': owner.software, 'demo': owner.options.demo, 'capturing': owner.capture,
+                 'fullscreen': owner.video_fullscreen,
                  'settingsOpen': owner.settings_open, 'tab': owner.settings_tab,
                  'ready': bool(active and not status.switching), 'source': active or '',
                  'routeMessage': status.message if status else '正在准备界面…',
@@ -172,6 +173,10 @@ class Bridge(QObject):
     @Slot()
     def toggleFullscreen(self):
         self.owner.toggle_fullscreen()
+
+    @Slot(bool)
+    def setFullscreen(self, value):
+        self.owner.set_fullscreen(value)
 
     @Slot()
     def requestKeyframe(self):
@@ -248,6 +253,9 @@ class App(QObject):
         self.reduce_motion = preferences['reduce_motion']
         self.settings_open = False
         self.settings_tab = 'devices'
+        self.video_fullscreen = False
+        self._restore_maximized = False
+        self._fullscreen_observed = False
         self.capture = False
         self._resume_capture = False
         self._closing_for_capture = False
@@ -502,19 +510,51 @@ class App(QObject):
     def _visibility_changed(self):
         if self._closing:
             return
-        if self.window.visibility() in (QQuickWindow.Visibility.Minimized, QQuickWindow.Visibility.Hidden):
+        visibility = self.window.visibility()
+        if visibility in (QQuickWindow.Visibility.Minimized, QQuickWindow.Visibility.Hidden):
             self.end_capture('窗口已隐藏，控制已释放')
+            return
+        if visibility == QQuickWindow.Visibility.FullScreen:
+            self._fullscreen_observed = True
+            if not self.video_fullscreen:
+                self.video_fullscreen = True
+                self.bridge.publish()
+        elif self._fullscreen_observed and self.video_fullscreen and visibility in (
+                QQuickWindow.Visibility.Windowed, QQuickWindow.Visibility.Maximized):
+            self._fullscreen_observed = False
+            self.video_fullscreen = False
+            if self.capture:
+                self.end_capture('窗口模式已切换，控制已释放')
+            else:
+                self.bridge.publish()
 
     def _geometry_changed(self, *unused):
         if self.capture and not self._closing:
             self.end_capture('窗口尺寸或显示器已改变，控制已释放')
 
-    def toggle_fullscreen(self):
-        self.end_capture('窗口模式已切换，控制已释放')
-        if self.window.visibility() == QQuickWindow.Visibility.FullScreen:
-            self.window.showNormal()
-        else:
+    def set_fullscreen(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self.video_fullscreen and (
+                enabled == (self.window.visibility() == QQuickWindow.Visibility.FullScreen)):
+            return
+        self.end_capture('图传全屏已开启，控制已释放' if enabled else '已退出图传全屏，控制已释放')
+        if enabled:
+            self._restore_maximized = self.window.visibility() == QQuickWindow.Visibility.Maximized
+            self._fullscreen_observed = False
+            self.video_fullscreen = True
+            self.bridge.publish()
             self.window.showFullScreen()
+        else:
+            self._fullscreen_observed = False
+            self.video_fullscreen = False
+            self.bridge.publish()
+            if self._restore_maximized:
+                self.window.showMaximized()
+            else:
+                self.window.showNormal()
+
+    def toggle_fullscreen(self):
+        self.set_fullscreen(not self.video_fullscreen)
 
     def _heartbeat(self):
         if not self.running:
@@ -603,12 +643,12 @@ class App(QObject):
             if event.isAutoRepeat():
                 return self.capture
             down, key = kind == QEvent.Type.KeyPress, event.key()
-            if down and key in (Qt.Key.Key_F8, Qt.Key.Key_F9, Qt.Key.Key_F10, Qt.Key.Key_Escape):
+            if down and key in (Qt.Key.Key_F8, Qt.Key.Key_F9, Qt.Key.Key_F10, Qt.Key.Key_F11, Qt.Key.Key_Escape):
                 if key == Qt.Key.Key_F8:
                     self.toggle_capture()
                 elif key == Qt.Key.Key_F9:
                     self.toggle_video()
-                elif key == Qt.Key.Key_F10:
+                elif key in (Qt.Key.Key_F10, Qt.Key.Key_F11):
                     self.toggle_fullscreen()
                 else:
                     self.toggle_settings()

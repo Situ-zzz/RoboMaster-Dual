@@ -103,12 +103,12 @@ Item {
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
                 LabelText { text: "快捷操作"; font.weight: Font.DemiBold }
                 Repeater {
-                    model: [{key:"F8",label:"开始 / 停止控制"},{key:"Esc",label:"打开 / 关闭设置"},{key:"F9",label:"连接 / 断开图传"},{key:"F10",label:"切换全屏"}]
+                    model: [{key:"F8",label:"开始 / 停止控制"},{key:"Esc",label:"打开 / 关闭设置"},{key:"F9",label:"连接 / 断开图传"},{key:"F10 / F11",label:"图传全屏"}]
                     delegate: RowLayout {
                         required property var modelData
                         Layout.fillWidth: true
                         LabelText { text: modelData.label; Layout.fillWidth: true; color: Theme.muted }
-                        Rectangle { width: 48; height: 28; radius: 6; color: Theme.raised; border.color: Theme.border; LabelText { anchors.centerIn: parent; text: modelData.key; font.pixelSize: 12 } }
+                        Rectangle { width: Math.max(48, shortcutKey.implicitWidth + 18); height: 28; radius: 6; color: Theme.raised; border.color: Theme.border; LabelText { id: shortcutKey; anchors.centerIn: parent; text: modelData.key; font.pixelSize: 12 } }
                     }
                 }
                 LabelText { Layout.fillWidth: true; text: "失焦、最小化或链路断开会立即释放控制。"; wrapMode: Text.Wrap; font.pixelSize: 12; color: Theme.muted }
@@ -121,6 +121,7 @@ Item {
                 LabelText { text: "显示帧率上限"; color: Theme.muted; font.pixelSize: 12 }
                 Choice { objectName: "fpsChoice"; Layout.fillWidth: true; model: ["15 FPS", "30 FPS", "60 FPS"]; currentIndex: [15,30,60].indexOf(AppState.value.fps); onActivated: bridge.setFps([15,30,60][currentIndex]) }
                 ActionButton { text: "请求图传关键帧"; symbol: "refresh"; Layout.fillWidth: true; onClicked: bridge.requestKeyframe() }
+                ActionButton { objectName: "settingsFullscreen"; text: AppState.value.fullscreen ? "退出图传全屏" : "图传全屏显示"; symbol: AppState.value.fullscreen ? "compress" : "expand"; Layout.fillWidth: true; onClicked: bridge.toggleFullscreen() }
                 Rectangle { Layout.fillWidth: true; height: 1; color: Theme.border }
                 LabelText { text: "个性外观"; font.weight: Font.DemiBold }
                 RowLayout {

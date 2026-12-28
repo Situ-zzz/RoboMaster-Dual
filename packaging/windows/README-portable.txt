@@ -1,9 +1,9 @@
-RoboMaster Dual 1.4.0 — Windows x64
+RoboMaster Dual 1.4.1 — Windows x64
 
 完整解压后双击 RoboMaster-Dual.exe。保留 _internal 文件夹，无需安装 Python。
 
 DT07 优先控制，VT13 提供图传及备用控制。
-F8：开始/停止控制；Esc：设置；F9：连接/断开图传；F10：全屏。
+F8：开始/停止控制；Esc：设置；F9：连接/断开图传；F10 / F11（或双击图传画面）：图传全屏显示。
 打开设置立即释放控制；关闭设置后重新检查焦点和链路再决定是否恢复。
 失焦、最小化或改变窗口尺寸后，回到窗口按 F8 重新开始。
 

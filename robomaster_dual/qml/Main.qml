@@ -10,18 +10,68 @@ ApplicationWindow {
     width: 1280; height: 800
     minimumWidth: 640; minimumHeight: 480
     title: "RoboMaster Dual · DT07 / VT13 · "+AppState.value.version
-    color: Theme.bg
+    color: videoFullscreen ? "#000000" : Theme.bg
     property bool compact: width < 1000
+    property bool videoFullscreen: AppState.value.fullscreen
+    property bool capturingNow: AppState.value.capturing
+    property bool hudActive: true
+    property bool hudHovered: fullscreenBtn.hovered || fullscreenVideoBtn.hovered || fullscreenCaptureBtn.hovered || fullscreenSettingsBtn.hovered
+    property bool fullscreenHudVisible: !videoFullscreen || (!AppState.value.capturing && (hudActive || hudHovered || AppState.value.settingsOpen || !AppState.value.hasFrame))
     property real drawerProgress: AppState.value.settingsOpen ? 1 : 0
     Behavior on drawerProgress {
         NumberAnimation { duration: Theme.reduced ? 0 : AppState.value.settingsOpen ? 220 : 180; easing.type: Easing.OutCubic }
     }
     onDrawerProgressChanged: {
-        if (drawerProgress === 0 && !AppState.value.settingsOpen) bridge.drawerClosed()
+        if (drawerProgress === 0 && !AppState.value.settingsOpen) Qt.callLater(bridge.drawerClosed)
+    }
+    Timer {
+        id: hudTimer
+        interval: 3000
+        repeat: false
+        onTriggered: {
+            if (window.videoFullscreen && !window.hudHovered && !AppState.value.settingsOpen && AppState.value.hasFrame) {
+                window.hudActive = false
+            }
+        }
+    }
+    function wakeHud() {
+        hudActive = true
+        if (videoFullscreen && !AppState.value.capturing && AppState.value.hasFrame && !AppState.value.settingsOpen && !hudHovered) {
+            hudTimer.restart()
+        } else {
+            hudTimer.stop()
+        }
+    }
+    onVideoFullscreenChanged: wakeHud()
+    onCapturingNowChanged: {
+        if (!capturingNow && videoFullscreen) wakeHud()
+        else if (capturingNow) hudTimer.stop()
+    }
+    onHudHoveredChanged: {
+        if (hudHovered) hudTimer.stop()
+        else if (videoFullscreen) wakeHud()
+    }
+    Connections {
+        target: bridge
+        function onChanged() {
+            if (!window.videoFullscreen) {
+                hudTimer.stop()
+                window.hudActive = true
+            } else if (AppState.value.capturing) {
+                hudTimer.stop()
+            } else if (!AppState.value.hasFrame || AppState.value.settingsOpen) {
+                hudTimer.stop()
+                window.hudActive = true
+            } else if (window.hudActive && !window.hudHovered && !hudTimer.running) {
+                hudTimer.restart()
+            }
+        }
     }
     Rectangle {
         id: header
-        height: window.compact ? 78 : 88
+        objectName: "headerBar"
+        visible: !window.videoFullscreen
+        height: window.videoFullscreen ? 0 : (window.compact ? 78 : 88)
         anchors { left: parent.left; right: parent.right; top: parent.top }
         color: Theme.panel
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
@@ -64,10 +114,22 @@ ApplicationWindow {
     Rectangle {
         id: viewport
         objectName: "videoViewport"
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: controlBar.top; margins: window.width < 800 ? 12 : 20; bottomMargin: 12 }
-        radius: 16; color: "#070c16"; border.color: "#25334a"
-        VideoSurface { id: video; objectName: "videoSurface"; anchors.fill: parent; anchors.margins: 1; visible: AppState.value.hasFrame }
-        Rectangle { visible: !AppState.value.hasFrame; anchors.fill: parent; anchors.margins: 1; radius: 16; gradient: Gradient { GradientStop { position: 0; color: "#101c2e" } GradientStop { position: 1; color: "#080e19" } } }
+        anchors {
+            left: parent.left
+            right: parent.right
+            top: window.videoFullscreen ? parent.top : header.bottom
+            bottom: window.videoFullscreen ? parent.bottom : controlBar.top
+            leftMargin: window.videoFullscreen ? 0 : (window.width < 800 ? 12 : 20)
+            rightMargin: window.videoFullscreen ? 0 : (window.width < 800 ? 12 : 20)
+            topMargin: window.videoFullscreen ? 0 : (window.width < 800 ? 12 : 20)
+            bottomMargin: window.videoFullscreen ? 0 : 12
+        }
+        radius: window.videoFullscreen ? 0 : 16
+        color: window.videoFullscreen ? "#000000" : "#070c16"
+        border.color: window.videoFullscreen ? "transparent" : "#25334a"
+        border.width: window.videoFullscreen ? 0 : 1
+        VideoSurface { id: video; objectName: "videoSurface"; anchors.fill: parent; anchors.margins: window.videoFullscreen ? 0 : 1; visible: AppState.value.hasFrame }
+        Rectangle { visible: !AppState.value.hasFrame; anchors.fill: parent; anchors.margins: window.videoFullscreen ? 0 : 1; radius: window.videoFullscreen ? 0 : 16; gradient: Gradient { GradientStop { position: 0; color: "#101c2e" } GradientStop { position: 1; color: "#080e19" } } }
         Column {
             anchors.centerIn: parent
             width: Math.min(580, parent.width-64)
@@ -86,30 +148,158 @@ ApplicationWindow {
                 visible: window.height > 600
                 Rectangle { width: 42; height: 24; radius: 6; color: "#1c2b42"; LabelText { anchors.centerIn: parent; text: "F9"; color: "#becfea"; font.pixelSize: 11 } }
                 LabelText { height: 24; text: "连接或断开图传"; color: "#95a9c7"; font.pixelSize: 12 }
+                Rectangle { width: 62; height: 24; radius: 6; color: "#1c2b42"; LabelText { anchors.centerIn: parent; text: "F10 / F11"; color: "#becfea"; font.pixelSize: 11 } }
+                LabelText { height: 24; text: window.videoFullscreen ? "退出图传全屏" : "图传全屏"; color: "#95a9c7"; font.pixelSize: 12 }
             }
         }
+        MouseArea {
+            id: videoMouseArea
+            objectName: "videoMouseArea"
+            anchors.fill: parent
+            z: 1
+            enabled: !AppState.value.capturing && !AppState.value.settingsOpen
+            hoverEnabled: window.videoFullscreen && !AppState.value.capturing
+            acceptedButtons: Qt.LeftButton
+            onPositionChanged: if (window.videoFullscreen && !AppState.value.capturing) window.wakeHud()
+            onDoubleClicked: if (!AppState.value.capturing && !AppState.value.settingsOpen) bridge.toggleFullscreen()
+        }
         RowLayout {
+            id: topHud
+            objectName: "videoTopHud"
+            z: 2
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: 18 }
+            spacing: 10
+            opacity: window.fullscreenHudVisible ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Theme.reduced ? 0 : 180; easing.type: Easing.OutCubic } }
             Rectangle {
-                width: badge.implicitWidth+24; height: 30; radius: 8; color: "#c91c2a3e"; border.color: "#32425a"
-                LabelText { id: badge; anchors.centerIn: parent; text: "VT13  /  "+(AppState.value.demo ? "离线演示" : "实时图传"); font.pixelSize: 11; font.letterSpacing: .6; color: "#cbd9ee" }
+                id: sourceBadge
+                objectName: "videoSourceBadge"
+                implicitWidth: badgeRow.implicitWidth+24; implicitHeight: 30; radius: 8; color: "#c91c2a3e"; border.color: "#32425a"
+                Row {
+                    id: badgeRow
+                    anchors.centerIn: parent
+                    spacing: 8
+                    LabelText { text: "VT13  /  "+(AppState.value.demo ? "离线演示" : "实时图传"); font.pixelSize: 11; font.letterSpacing: .6; color: "#cbd9ee" }
+                    Rectangle { visible: window.videoFullscreen; width: 1; height: 12; anchors.verticalCenter: parent.verticalCenter; color: "#3b506f" }
+                    Rectangle { visible: window.videoFullscreen; width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter; color: AppState.value.ready ? "#79d9b2" : "#89a0bf" }
+                    LabelText { visible: window.videoFullscreen; text: AppState.value.source ? AppState.value.source.toUpperCase()+" 已就绪" : "等待控制设备"; font.pixelSize: 11; color: AppState.value.ready ? "#a8e2cd" : "#9db1ce" }
+                }
             }
             Item { Layout.fillWidth: true }
-            Rectangle { width: quality.implicitWidth+22; height: 30; radius: 8; color: "#c91c2a3e"; LabelText { id: quality; anchors.centerIn: parent; text: ["原始","540p","720p","1080p"][AppState.value.quality]+" · "+AppState.value.fps+" FPS 上限"; color: "#aebfd8"; font.pixelSize: 11 } }
+            Rectangle {
+                visible: window.videoFullscreen && viewport.width >= 820
+                implicitWidth: shortcutHint.implicitWidth+22; implicitHeight: 30; radius: 8; color: "#b8142133"; border.color: "#2b3d57"
+                LabelText { id: shortcutHint; anchors.centerIn: parent; text: "F8 控制 · Esc 设置 · F10 / F11 或双击退出全屏"; color: "#9eb3d1"; font.pixelSize: 11 }
+            }
+            Rectangle { implicitWidth: quality.implicitWidth+22; implicitHeight: 30; radius: 8; color: "#c91c2a3e"; border.color: "#32425a"; LabelText { id: quality; anchors.centerIn: parent; text: ["原始","540p","720p","1080p"][AppState.value.quality]+" · "+AppState.value.fps+" FPS 上限"; color: "#aebfd8"; font.pixelSize: 11 } }
         }
         RowLayout {
+            id: bottomHud
+            objectName: "videoBottomHud"
+            z: 2
             anchors { bottom: parent.bottom; left: parent.left; right: parent.right; margins: 18 }
-            spacing: 12
-            LabelText { Layout.fillWidth: true; text: AppState.value.hasFrame ? AppState.value.videoSize+"  ·  已解码 "+AppState.value.videoFrames+" 帧" : "DT07 优先控制  /  VT13 图传与备用控制"; font.pixelSize: 11; color: "#97abc8" }
-            Rectangle { visible: AppState.value.capturing; width: keyLabel.implicitWidth+22; height: 30; radius: 8; color: "#cc192d43"; LabelText { id: keyLabel; anchors.centerIn: parent; text: AppState.value.keyNames.length ? AppState.value.keyNames.join(" + ") : "键鼠控制中"; color: "#a8e2cd"; font.pixelSize: 12 } }
-            ActionButton { symbol: "expand"; implicitWidth: 34; implicitHeight: 32; Accessible.name: "切换全屏"; Accessible.description: "全屏 · F10"; onClicked: bridge.toggleFullscreen() }
+            spacing: 10
+            Rectangle {
+                visible: opacity > 0
+                opacity: window.fullscreenHudVisible ? 1 : 0
+                Layout.maximumWidth: Math.max(160, viewport.width * 0.45)
+                implicitWidth: Math.min(Layout.maximumWidth, statusText.implicitWidth + (window.videoFullscreen ? 22 : 0))
+                implicitHeight: window.videoFullscreen ? 32 : statusText.implicitHeight
+                radius: 8
+                color: window.videoFullscreen ? "#c2142133" : "transparent"
+                border.color: window.videoFullscreen ? "#2c3f59" : "transparent"
+                Behavior on opacity { NumberAnimation { duration: Theme.reduced ? 0 : 180; easing.type: Easing.OutCubic } }
+                LabelText {
+                    id: statusText
+                    anchors { verticalCenter: parent.verticalCenter; left: parent.left; right: parent.right; leftMargin: window.videoFullscreen ? 11 : 0; rightMargin: window.videoFullscreen ? 11 : 0 }
+                    text: AppState.value.hasFrame ? AppState.value.videoSize+"  ·  已解码 "+AppState.value.videoFrames+" 帧" : "DT07 优先控制  /  VT13 图传与备用控制"
+                    font.pixelSize: 11
+                    color: window.videoFullscreen ? "#c2d3ec" : "#97abc8"
+                }
+            }
+            Item { Layout.fillWidth: true }
+            Rectangle {
+                id: keyBadge
+                objectName: "keyBadge"
+                visible: AppState.value.capturing
+                implicitWidth: keyLabel.implicitWidth+22; implicitHeight: 32; radius: 8; color: "#cc192d43"; border.color: "#3b6b64"
+                LabelText { id: keyLabel; anchors.centerIn: parent; text: AppState.value.keyNames.length ? AppState.value.keyNames.join(" + ") : "键鼠控制中"; color: "#a8e2cd"; font.pixelSize: 12 }
+            }
+            RowLayout {
+                id: hudActions
+                spacing: 8
+                opacity: window.fullscreenHudVisible ? 1 : 0
+                visible: opacity > 0 && (!window.videoFullscreen || !AppState.value.capturing)
+                Behavior on opacity { NumberAnimation { duration: Theme.reduced ? 0 : 180; easing.type: Easing.OutCubic } }
+                ActionButton {
+                    id: fullscreenVideoBtn
+                    objectName: "fullscreenVideoButton"
+                    visible: window.videoFullscreen
+                    overlay: true
+                    symbol: "video"
+                    font.pixelSize: 12
+                    text: viewport.width >= 760 ? (AppState.value.videoRunning ? "断开图传" : "连接图传") : ""
+                    implicitHeight: 34
+                    Accessible.name: "连接或断开图传"
+                    Accessible.description: "图传 · F9"
+                    onClicked: bridge.toggleVideo()
+                }
+                ActionButton {
+                    id: fullscreenCaptureBtn
+                    objectName: "fullscreenCaptureButton"
+                    visible: window.videoFullscreen
+                    overlay: true
+                    primary: true
+                    font.pixelSize: 12
+                    text: "开始控制  F8"
+                    enabled: AppState.value.ready
+                    implicitHeight: 34
+                    Accessible.name: "开始控制"
+                    Accessible.description: "开始键鼠控制 · F8"
+                    onClicked: bridge.toggleCapture()
+                }
+                ActionButton {
+                    id: fullscreenSettingsBtn
+                    objectName: "fullscreenSettingsButton"
+                    visible: window.videoFullscreen
+                    overlay: true
+                    symbol: "settings"
+                    implicitWidth: 36
+                    implicitHeight: 34
+                    Accessible.name: "工作台设置"
+                    Accessible.description: "设置 · Esc"
+                    onClicked: bridge.toggleSettings()
+                }
+                ActionButton {
+                    id: fullscreenBtn
+                    objectName: "fullscreenButton"
+                    overlay: true
+                    symbol: window.videoFullscreen ? "compress" : "expand"
+                    font.pixelSize: 12
+                    text: window.videoFullscreen ? "退出全屏" : (viewport.width >= 520 ? "图传全屏" : "")
+                    implicitHeight: 34
+                    Accessible.name: window.videoFullscreen ? "退出图传全屏" : "图传全屏"
+                    Accessible.description: (window.videoFullscreen ? "退出全屏" : "图传全屏") + " · F10 / F11"
+                    onClicked: bridge.toggleFullscreen()
+                }
+            }
         }
-        Rectangle { anchors.fill: parent; radius: 16; color: "transparent"; border.color: AppState.value.capturing ? "#75c9ad" : "#283951"; border.width: AppState.value.capturing ? 2 : 1 }
+        Rectangle {
+            z: 3
+            anchors.fill: parent
+            radius: window.videoFullscreen ? 0 : 16
+            color: "transparent"
+            border.color: AppState.value.capturing ? "#75c9ad" : (window.videoFullscreen ? "transparent" : "#283951")
+            border.width: AppState.value.capturing ? 2 : (window.videoFullscreen ? 0 : 1)
+        }
     }
     Rectangle {
         id: controlBar
+        objectName: "controlBar"
+        visible: !window.videoFullscreen
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: window.width < 800 ? 12 : 20; rightMargin: window.width < 800 ? 12 : 20; bottomMargin: 16 }
-        height: 82; radius: 14; color: Theme.panel; border.color: Theme.border
+        height: window.videoFullscreen ? 0 : 82; radius: 14; color: Theme.panel; border.color: Theme.border
         RowLayout {
             anchors.fill: parent; anchors.margins: 16; spacing: 14
             Rectangle { width: 44; height: 44; radius: 12; color: AppState.value.capturing ? Theme.selected : Theme.raised; Image { anchors.centerIn: parent; width: 22; height: 22; source: "icons/mouse.svg" } }
@@ -127,14 +317,14 @@ ApplicationWindow {
         }
     }
     Rectangle {
-        anchors { horizontalCenter: parent.horizontalCenter; top: header.bottom; topMargin: 10 }
+        anchors { horizontalCenter: parent.horizontalCenter; top: window.videoFullscreen ? parent.top : header.bottom; topMargin: window.videoFullscreen ? 16 : 10 }
         width: Math.min(window.width-64, notice.implicitWidth+36); height: notice.implicitHeight+24
         visible: AppState.value.noticeError
         radius: 12; color: Theme.panel; border.color: Theme.danger; z: 5
         LabelText { id: notice; anchors.centerIn: parent; width: Math.min(implicitWidth, window.width-100); text: AppState.value.notice; color: Theme.danger; wrapMode: Text.Wrap; elide: Text.ElideNone; font.pixelSize: 13 }
     }
     Rectangle {
-        anchors { left: parent.left; right: parent.right; top: header.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: window.videoFullscreen ? parent.top : header.bottom; bottom: parent.bottom }
         visible: window.drawerProgress > 0; opacity: window.drawerProgress*.38; color: "#020814"; z: 9
         MouseArea { anchors.fill: parent; onClicked: if (AppState.value.settingsOpen) bridge.toggleSettings() }
     }
@@ -142,9 +332,9 @@ ApplicationWindow {
         id: drawer
         objectName: "settingsPanel"
         width: Math.max(320, Math.min(380, window.width-32))
-        height: window.height-header.height-28
+        height: window.videoFullscreen ? window.height-24 : window.height-header.height-28
         x: window.width+16-(width+32)*window.drawerProgress
-        y: header.height+12
+        y: window.videoFullscreen ? 12 : header.height+12
         visible: window.drawerProgress > 0
         enabled: AppState.value.settingsOpen
         z: 10
