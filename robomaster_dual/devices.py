@@ -4,10 +4,14 @@ from dataclasses import dataclass, asdict
 import os
 import platform
 from pathlib import Path
+import re
 from serial.tools import list_ports
 
 REMOTE_IDS = frozenset({(0xFFF0, 0x0008)})
 VT13_IDS = frozenset({(0x2CA3, 0x1020)})
+
+_LOCATION_IFACE_RE = re.compile(r":[^:\s]+\.(\d+)\b")
+_MI_IFACE_RE = re.compile(r"\bMI_(\d{2})\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,9 @@ class Device:
     vid: int | None = None
     pid: int | None = None
     serial_number: str | None = None
+    location: str | None = None
+    hwid: str | None = None
+    interface: str | None = None
 
     @property
     def recognized(self) -> bool:
@@ -31,24 +38,88 @@ class Device:
         return None
 
     @property
+    def usb_interface_number(self) -> int | None:
+        for text in (self.location, self.hwid):
+            if not text:
+                continue
+            match = _LOCATION_IFACE_RE.search(text)
+            if match:
+                return int(match.group(1))
+            match = _MI_IFACE_RE.search(text)
+            if match:
+                return int(match.group(1))
+        return None
+
+    @property
+    def vt13_role(self) -> str | None:
+        """Classify VT13 composite VCOM interfaces ('protocol' vs 'debug')."""
+        if self.profile != "vt13":
+            return None
+        label = f"{self.description or ''} {self.interface or ''}".lower()
+        if "protocol" in label:
+            return "protocol"
+        if "debug" in label:
+            return "debug"
+        iface = self.usb_interface_number
+        if iface == 2:
+            return "protocol"
+        if iface in (1, 4):
+            return "debug"
+        return None
+
+    @property
     def usb_id(self) -> str:
         return f"{self.vid:04x}:{self.pid:04x}" if self.vid is not None and self.pid is not None else "unknown"
 
     def to_dict(self) -> dict:
-        return {**asdict(self), "recognized": self.recognized, "usb_id": self.usb_id,
-                "profile": self.profile}
+        return {
+            **asdict(self),
+            "recognized": self.recognized,
+            "usb_id": self.usb_id,
+            "profile": self.profile,
+            "usb_interface": self.usb_interface_number,
+            "vt13_role": self.vt13_role,
+        }
+
+
+def select_profile_devices(devices: list[Device], profile: str) -> list[Device]:
+    """Return auto-selectable serial ports for a profile, preferring VT13 Protocol over Debug."""
+    matches = [device for device in devices if device.profile == profile]
+    if profile != "vt13" or not matches:
+        return matches
+    protocol_ports = [device for device in matches if device.vt13_role == "protocol"]
+    if protocol_ports:
+        return protocol_ports
+    return [device for device in matches if device.vt13_role != "debug"]
+
+
+def _device_sort_key(device: Device) -> tuple[bool, int, str]:
+    role_rank = 0 if device.vt13_role == "protocol" else (2 if device.vt13_role == "debug" else 1)
+    return (not device.recognized, role_rank, device.path)
 
 
 def discover() -> list[Device]:
-    devices = [Device(p.device, p.description, p.vid, p.pid, p.serial_number)
-               for p in list_ports.comports()]
-    return sorted(devices, key=lambda p: (not p.recognized, p.path))
+    devices = [
+        Device(
+            p.device,
+            p.description,
+            p.vid,
+            p.pid,
+            p.serial_number,
+            getattr(p, "location", None),
+            getattr(p, "hwid", None),
+            getattr(p, "interface", None),
+        )
+        for p in list_ports.comports()
+    ]
+    return sorted(devices, key=_device_sort_key)
 
 
 def resolve_port(explicit: str | None = None) -> str:
     if explicit:
         return explicit
-    matches = [p for p in discover() if p.recognized]
+    all_devices = discover()
+    matches = select_profile_devices(all_devices, "dt07") + select_profile_devices(all_devices, "vt13")
     if len(matches) == 1:
         return matches[0].path
     if len(matches) > 1:

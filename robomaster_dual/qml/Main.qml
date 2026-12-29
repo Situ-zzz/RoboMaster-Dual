@@ -425,7 +425,7 @@ ApplicationWindow {
             }
             Rectangle {
                 implicitWidth: quality.implicitWidth+22; implicitHeight: 30; radius: 8; color: "#c91c2a3e"; border.color: "#32425a"
-                LabelText { id: quality; anchors.centerIn: parent; text: ["原始","540p","720p","1080p"][AppState.value.quality]+" · "+AppState.value.fps+" FPS · "+(AppState.value.decodeHardware ? "硬解" : "软解"); color: "#aebfd8"; font.pixelSize: 11 }
+                LabelText { id: quality; anchors.centerIn: parent; text: ["原始","540p","720p","1080p"][AppState.value.quality]+" · "+AppState.value.fps+" FPS · "+(AppState.value.decodeShort || "多核软解"); color: "#aebfd8"; font.pixelSize: 11 }
             }
         }
         // Keep compact REC indicator visible even while topHud hides in fullscreen capture.

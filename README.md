@@ -2,7 +2,7 @@
 
 面向 **DT07 与 VT13** 的第三方 RoboMaster 桌面客户端，支持 Windows x64 和 Ubuntu。将键鼠控制、USB 图传与设备状态集中在一个窗口中。
 
-当前版本：**1.6.0** · Python 3.12+ · PySide6 / Qt Quick · MIT
+当前版本：**1.6.1** · Python 3.12+ · PySide6 / Qt Quick · MIT
 
 > 本项目不是 Robomaster 官方客户端。协议依据官方客户端的行为分析实现。
 
@@ -21,7 +21,7 @@
 ## 功能
 
 - **双设备自动路由**：DT07 优先，VT13 备用；图传连接独立于当前控制来源。
-- **USB 图传、软硬解与全屏显示**：通过 PyUSB 接收 VT13 HEVC 码流，使用 PyAV 解码（支持「自动优先硬解 / 硬件解码 / 软件解码」实时热切换，Windows 优先 `d3d11va`/`dxva2`，Linux 优先 `vaapi`/`cuda`，不可用时自动安全回退软解）；支持等比完整/裁切铺满、页面全屏与无边框图传全屏。
+- **USB 图传、多核高速解码与 GPU 渲染**：通过 PyUSB 接收 VT13 HEVC 码流，使用 PyAV 多核低延迟解码（支持「自动智能选优 / 多核软解低延迟 / 极速软解高帧率 / 硬件解码 GPU」实时热切换，复用 `FAST_BILINEAR` 缩放器并合并突发帧跳过冗余转色），画面通过原生 GPU 纹理节点（`QSGSimpleTextureNode`）零 CPU 缩放上屏；支持等比完整/裁切铺满、页面全屏与无边框图传全屏。
 - **截图录屏、遥测与辅助准星**：后台异步一键 PNG 截图与 H.264 MP4 录屏（绝不阻塞控制与解码）；可选实时性能遥测浮层（FPS、码率、解码后端、重同步/错误计数、控制发包率）和可调颜色/大小/透明度/偏移的调试辅助准星。
 - **可自定义快捷键与参数持久化**：所有输入（含 X/Y 独立灵敏度滑块）、显示、准星、窗口尺寸及全部功能快捷键均自动持久化保存；支持在设置内直接点按修改各功能快捷键，并自动拦截裸绑机器人控制键防误触。
 - **分级状态提示与顶部快捷交互**：新增信息 / 链路切换警告 / 错误三级提示浮条（全屏控制态自动提示 DT07↔VT13 切换）；顶部 `DT07 / VT13` 状态胶囊支持悬停查串口与一键直达设备设置。
@@ -48,16 +48,16 @@
 
 ### 下载发布版
 
-在 [v1.6.0 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.6.0) 下载对应系统的文件：
+在 [v1.6.1 Release](https://github.com/Situ-zzz/RoboMaster-Dual/releases/tag/v1.6.1) 下载对应系统的文件：
 
 | 平台 | 下载 | 运行方式 |
 |---|---|---|
-| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.6.0/RoboMaster-Dual-Windows-x64-1.6.0.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
-| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.6.0/RoboMaster-Dual-Ubuntu-1.6.0.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
+| Windows x64 | [Windows 便携包 ZIP](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.6.1/RoboMaster-Dual-Windows-x64-1.6.1.zip) | 完整解压，双击 `RoboMaster-Dual.exe`，无需安装 Python |
+| Ubuntu x64 | [Ubuntu 源码安装包 TAR.GZ](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.6.1/RoboMaster-Dual-Ubuntu-1.6.1.tar.gz) | 解压后运行 `bash install-ubuntu.sh`，再运行 `bash launch.sh` |
 
 Ubuntu 安装包不内置 Python 虚拟环境，首次安装需要联网下载系统和 Python 依赖。两个系统的发布包均不附带项目测试文件、验证日志或演示码流。
 
-可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.6.0/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
+可使用 Release 中的 [SHA256SUMS.txt](https://github.com/Situ-zzz/RoboMaster-Dual/releases/download/v1.6.1/SHA256SUMS.txt) 核对文件完整性。需要修改程序或自行构建时，请继续阅读下面的源码说明。
 
 ### 获取源码
 

@@ -16,7 +16,7 @@ from .shortcuts import DEFAULT_SHORTCUTS, sanitize_shortcuts
 
 VALID_CROSSHAIR_COLORS: tuple[str, ...] = ('#67e8f9', '#79d9b2', '#ff6b7a', '#ffffff')
 VALID_VIDEO_FITS: tuple[str, ...] = ('contain', 'cover')
-VALID_DECODE_MODES: tuple[str, ...] = ('auto', 'hardware', 'software')
+VALID_DECODE_MODES: tuple[str, ...] = ('auto', 'software', 'fast', 'hardware')
 _VALID_DISPLAY_FPS: tuple[int, ...] = (15, 30, 60)
 
 DEFAULT_WORKSPACE_SETTINGS: dict[str, object] = {

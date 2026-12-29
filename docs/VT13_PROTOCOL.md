@@ -12,7 +12,8 @@ USB 设备标识为 **`2CA3:1020`**，不同接口承担不同职责：
 |---|---|
 | MI_00 / interface 0 | 图传，Bulk IN `0x81` |
 | MI_01 / interface 1 | 诊断数据，IN `0x82`；不是视频 |
-| MI_02 / interface 2 | 控制与关键帧请求的虚拟串口 |
+| MI_02 / interface 2 | 控制与关键帧请求的虚拟串口（`USB VCOM For Protocol`，默认自动选用） |
+| MI_04 / interface 4 | 调试虚拟串口（`USB VCOM For Debug`，自动识别时跳过） |
 
 控制串口为 **961200 baud、8N1**，无流控，打开后等待约 300ms。
 

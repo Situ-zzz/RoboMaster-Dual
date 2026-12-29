@@ -269,9 +269,9 @@ Item {
                 Choice {
                     objectName: "decodeModeChoice"
                     Layout.fillWidth: true
-                    model: ["自动（优先硬件解码）", "硬件解码（GPU）", "软件解码（CPU）"]
-                    currentIndex: ["auto", "hardware", "software"].indexOf(AppState.value.decodeMode)
-                    onActivated: bridge.setDecodeMode(["auto", "hardware", "software"][currentIndex])
+                    model: ["自动（智能选优 · 推荐）", "多核软解（低延迟 · 0 帧缓冲）", "极速软解（弱机高帧率）", "硬件解码（GPU）"]
+                    currentIndex: Math.max(0, ["auto", "software", "fast", "hardware"].indexOf(AppState.value.decodeMode))
+                    onActivated: bridge.setDecodeMode(["auto", "software", "fast", "hardware"][currentIndex])
                 }
                 LabelText {
                     objectName: "decodeBackendStatus"
@@ -280,7 +280,7 @@ Item {
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
                     font.pixelSize: 11
-                    color: AppState.value.decodeHardware ? Theme.good : Theme.muted
+                    color: Theme.good
                 }
                 ActionButton { text: "请求图传关键帧"; symbol: "refresh"; Layout.fillWidth: true; onClicked: bridge.requestKeyframe() }
                 RowLayout {

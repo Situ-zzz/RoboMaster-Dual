@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import threading
 import time
-from .devices import Device, discover
+from .devices import Device, discover, select_profile_devices
 from .input import InputBuffer
 from .protocol import DEFAULT_BAUD, DEFAULT_RATE, InputState, NEUTRAL
 from .transport import DemoPort, Sender, Vt13Sender
@@ -220,7 +220,7 @@ class DualController:
                 return
             path = explicit
         else:
-            matches = [device.path for device in devices if device.profile == profile]
+            matches = [device.path for device in select_profile_devices(devices, profile)]
             if sender and sender.alive and sender.path in matches:
                 path = sender.path
             elif len(matches) == 1:

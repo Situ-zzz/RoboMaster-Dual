@@ -10,9 +10,15 @@ import threading
 import time
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QTimer, QUrl, Qt, QEvent, QRectF, QSizeF
-from PySide6.QtGui import QGuiApplication, QFont, QIcon, QImage, QPainter, QPixmap, QCursor, QDesktopServices
+from PySide6.QtGui import QGuiApplication, QFont, QIcon, QImage, QPixmap, QCursor, QDesktopServices
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
-from PySide6.QtQuick import QQuickPaintedItem, QQuickWindow, QSGRendererInterface
+from PySide6.QtQuick import (
+    QQuickItem,
+    QQuickWindow,
+    QSGRendererInterface,
+    QSGSimpleTextureNode,
+    QSGTexture,
+)
 from . import __version__
 from .appearance import load_preferences, PreferenceWriter
 from .controller import DualController
@@ -49,9 +55,10 @@ from .updater import (
 VIDEO_QUALITIES = [('原始', None), ('540p', (960, 540)), ('720p', (1280, 720)), ('1080p', (1920, 1080))]
 DISPLAY_RATES = [15, 30, 60]
 DECODE_MODE_LABELS = {
-    'auto': '自动（优先硬件解码）',
-    'hardware': '硬件解码（GPU）',
-    'software': '软件解码（CPU）',
+    'auto': '自动（智能选优 · 推荐）',
+    'software': '多核软解（低延迟 · 0 帧缓冲）',
+    'fast': '极速软解（弱机高帧率）',
+    'hardware': '硬件解码（GPU · d3d11va / vaapi）',
 }
 
 
@@ -76,12 +83,15 @@ def _format_speed(bps: float) -> str:
     return ''
 
 
-def _format_decode_label(backend: str, fallback: bool = False) -> tuple[str, bool]:
-    if backend and backend not in ('software', 'custom'):
-        return f'硬件 ({backend})', True
+def _format_decode_label(backend: str, fallback: bool = False) -> tuple[str, bool, str]:
+    if backend and backend not in ('software', 'software_fast', 'custom'):
+        return f'硬件 ({backend})', True, '硬解'
+    threads = min(6, max(2, (os.cpu_count() or 4) // 2)) if (os.cpu_count() or 4) > 2 else (os.cpu_count() or 1)
+    if backend == 'software_fast':
+        return f'极速软解 ({threads}T)', False, '极速软解'
     if fallback:
-        return '软件 (CPU · 回退)', False
-    return '软件 (CPU)', False
+        return f'多核软解 ({threads}T · 回退)', False, '多核软解'
+    return f'多核软解 ({threads}T)', False, '多核软解'
 
 
 def _set_windows_app_id() -> None:
@@ -164,15 +174,19 @@ class Options:
             raise ValueError('界面自动检查必须与 --demo 一起使用')
 
 
-class VideoItem(QQuickPaintedItem):
+class VideoItem(QQuickItem):
+    """GPU-textured video viewport (eliminates GUI-thread CPU QPainter scaling)."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setFlag(QQuickItem.Flag.ItemHasContents, True)
+        self.setClip(True)
         self.image = QImage()
         self.latest_rgb = None
         self.sequence = None
         self.smooth_scaling = True
         self.fit_mode = 'contain'
-        self.setOpaquePainting(True)
+        self._texture_dirty = False
 
     def set_fit_mode(self, mode):
         if mode in VALID_VIDEO_FITS and mode != self.fit_mode:
@@ -189,23 +203,38 @@ class VideoItem(QQuickPaintedItem):
                                 frame.width * 3, QImage.Format.Format_RGB888).copy()
             self.latest_rgb = (frame.rgb, frame.width, frame.height)
             self.sequence = frame.seq
+        self._texture_dirty = True
         self.update()
 
-    def paint(self, painter):
-        rect = self.boundingRect()
-        painter.fillRect(rect, Qt.GlobalColor.black)
-        if not self.image.isNull() and self.width() > 0 and self.height() > 0:
-            aspect = (Qt.AspectRatioMode.KeepAspectRatioByExpanding
-                      if self.fit_mode == 'cover'
-                      else Qt.AspectRatioMode.KeepAspectRatio)
-            size = QSizeF(self.image.size()).scaled(self.width(), self.height(), aspect)
-            target = QRectF((self.width()-size.width())/2, (self.height()-size.height())/2,
-                            size.width(), size.height())
-            painter.save()
-            painter.setClipRect(rect)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, self.smooth_scaling)
-            painter.drawImage(target, self.image)
-            painter.restore()
+    def updatePaintNode(self, old_node, _data):
+        if self.image.isNull() or self.width() <= 0 or self.height() <= 0:
+            self._texture_dirty = False
+            return None
+        window = self.window()
+        if window is None:
+            return old_node
+        node = old_node if isinstance(old_node, QSGSimpleTextureNode) else QSGSimpleTextureNode()
+        node.setOwnsTexture(True)
+        if self._texture_dirty or node.texture() is None:
+            texture = window.createTextureFromImage(self.image)
+            if texture is None:
+                return None
+            node.setTexture(texture)
+            self._texture_dirty = False
+        filtering = QSGTexture.Filtering.Linear if self.smooth_scaling else QSGTexture.Filtering.Nearest
+        if node.filtering() != filtering:
+            node.setFiltering(filtering)
+        aspect = (Qt.AspectRatioMode.KeepAspectRatioByExpanding
+                  if self.fit_mode == 'cover'
+                  else Qt.AspectRatioMode.KeepAspectRatio)
+        size = QSizeF(self.image.size()).scaled(self.width(), self.height(), aspect)
+        node.setRect(QRectF(
+            (self.width() - size.width()) / 2.0,
+            (self.height() - size.height()) / 2.0,
+            size.width(),
+            size.height(),
+        ))
+        return node
 
 
 class Bridge(QObject):
@@ -234,9 +263,16 @@ class Bridge(QObject):
                     'error': value.error if value else '', 'enabled': value.enabled if value else True}
 
         active_link = getattr(status, active) if status and active else None
-        decode_backend = video.decode_backend if video else ('software' if owner.decode_mode == 'software' else owner.last_decode_backend)
+        if video:
+            decode_backend = video.decode_backend
+        elif owner.decode_mode == 'fast':
+            decode_backend = 'software_fast'
+        elif owner.decode_mode == 'software':
+            decode_backend = 'software'
+        else:
+            decode_backend = owner.last_decode_backend
         decode_fallback = bool(video.decode_fallback) if video else False
-        decode_label, decode_hw = _format_decode_label(decode_backend, decode_fallback)
+        decode_label, decode_hw, decode_short = _format_decode_label(decode_backend, decode_fallback)
         source_size = f'{video.source_width} × {video.source_height}' if video and video.source_width else ''
         display_size = (f'{owner.video_item.image.width()} × {owner.video_item.image.height()}'
                         if owner.video_item and not owner.video_item.image.isNull() else '')
@@ -264,6 +300,7 @@ class Bridge(QObject):
             'decodeMode': owner.decode_mode,
             'decodeBackend': decode_backend,
             'decodeLabel': decode_label,
+            'decodeShort': decode_short,
             'decodeHardware': decode_hw,
             'hwDecoders': list(owner.hw_decoders),
             'showTelemetry': owner.show_telemetry,
@@ -449,6 +486,8 @@ class Bridge(QObject):
         if value in DISPLAY_RATES:
             self.owner.display_fps = value
             self.owner.video_timer.setInterval(round(1000/value))
+            if self.owner.video and not self.owner.recorder.recording:
+                self.owner.video.set_target_fps(value)
             self.owner.save_workspace()
             self.publish()
 
@@ -1060,6 +1099,8 @@ class App(QObject):
             return
         try:
             self.recorder.start(output_dir=self._capture_directory())
+            if self.video:
+                self.video.set_target_fps(None)
             if self._latest_frame is not None:
                 self.recorder.push(self._latest_frame.rgb, self._latest_frame.width,
                                    self._latest_frame.height, self._latest_frame.captured_at)
@@ -1464,6 +1505,8 @@ class App(QObject):
             elif event[0] == 'record_done':
                 _, saved_path, count, err = event
                 self._recording_stopping = False
+                if self.video:
+                    self.video.set_target_fps(self.display_fps)
                 if err or saved_path is None:
                     self.tell(f'录屏结束：{err or "未生成视频文件"}', True)
                 else:
@@ -1547,6 +1590,7 @@ class App(QObject):
                         source_file=self.options.video_file,
                         max_size=VIDEO_QUALITIES[self.video_quality][1],
                         decode_mode=self.decode_mode,
+                        target_fps=None if (self.options.video_file or self.recorder.recording) else self.display_fps,
                     ),
                     request_keyframe=self.request_keyframe,
                 )

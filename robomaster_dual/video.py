@@ -7,6 +7,7 @@ captured_at is the host decode time, not a camera capture timestamp.
 
 from dataclasses import dataclass, replace
 import math
+import os
 from pathlib import Path
 import queue
 import sys
@@ -20,9 +21,17 @@ VIDEO_INTERFACE = 0
 VIDEO_ENDPOINT = 0x81
 READ_BYTES = 10240
 MAX_PARSER_BUFFER = 4 * 1024 * 1024
-DECODE_MODES = ("auto", "hardware", "software")
+DECODE_MODES = ("auto", "software", "fast", "hardware")
 _HW_FALLBACK_MESSAGE = "硬件解码不可用，已自动回退软件解码"
 _FILE_DEMO_MESSAGE = "离线 HEVC 文件演示；未连接图传设备"
+
+
+def _optimal_cpu_threads() -> int:
+    """Use enough CPU threads for smooth 1080p60 HEVC without starving Qt/input."""
+    cores = os.cpu_count() or 4
+    if cores <= 2:
+        return cores
+    return min(6, max(2, cores // 2))
 
 
 @dataclass(frozen=True)
@@ -34,6 +43,7 @@ class VideoOptions:
     file_fps: float = 30.0
     file_loop: bool = True
     decode_mode: str = "auto"
+    target_fps: int | None = None
 
 
 @dataclass(frozen=True)
@@ -185,11 +195,27 @@ def _validate_decode_mode(decode_mode):
         raise ValueError(f"视频解码模式须为 {', '.join(DECODE_MODES)} 之一")
 
 
-def _cpu_decoder(av):
-    codec = av.CodecContext.create("hevc", "r")
-    codec.thread_count = 1
-    codec.thread_type = "SLICE"
+def _configure_cpu_context(av, codec, *, fast: bool = False):
+    threads = _optimal_cpu_threads()
+    codec.thread_count = threads
+    codec.thread_type = "AUTO" if fast else "SLICE"
+    try:
+        if not fast:
+            codec.flags |= av.codec.context.Flags.low_delay
+        codec.flags2 |= av.codec.context.Flags2.fast
+    except Exception:
+        pass
     return codec
+
+
+def _cpu_decoder(av, *, fast: bool = False):
+    codec = av.CodecContext.create("hevc", "r")
+    return _configure_cpu_context(av, codec, fast=fast)
+
+
+def _auto_prefers_cpu() -> bool:
+    """PyAV HWAccel requires synchronous GPU->CPU readback; multi-core CPU is 2-5x faster on >=4-core hosts."""
+    return (os.cpu_count() or 1) >= 4
 
 
 def _create_decoder(decode_mode: str = "auto", *, exclude_devices: set[str] | None = None):
@@ -197,7 +223,11 @@ def _create_decoder(decode_mode: str = "auto", *, exclude_devices: set[str] | No
     _validate_decode_mode(decode_mode)
     av = _import_av()
     if decode_mode == "software":
-        return _cpu_decoder(av), "software", False
+        return _cpu_decoder(av, fast=False), "software", False
+    if decode_mode == "fast":
+        return _cpu_decoder(av, fast=True), "software_fast", False
+    if decode_mode == "auto" and _auto_prefers_cpu():
+        return _cpu_decoder(av, fast=False), "software", False
     excluded = set(exclude_devices) if exclude_devices else set()
     hwaccel_cls = _hwaccel_class()
     if hwaccel_cls is not None:
@@ -210,14 +240,16 @@ def _create_decoder(decode_mode: str = "auto", *, exclude_devices: set[str] | No
                 return codec, device, False
             except Exception:
                 continue
-    return _cpu_decoder(av), "software", decode_mode == "hardware"
+    return _cpu_decoder(av, fast=False), "software", decode_mode == "hardware"
 
 
 def _decoder(decode_mode: str = "software", preferred_device: str | None = None):
     _validate_decode_mode(decode_mode)
     av = _import_av()
     if decode_mode == "software":
-        return _cpu_decoder(av)
+        return _cpu_decoder(av, fast=False)
+    if decode_mode == "fast":
+        return _cpu_decoder(av, fast=True)
     if preferred_device:
         hwaccel_cls = _hwaccel_class()
         if hwaccel_cls is not None:
@@ -235,7 +267,8 @@ def _decoder(decode_mode: str = "software", preferred_device: str | None = None)
 def _open_file_container(av, path: Path, decode_mode: str, *, exclude_devices: set[str] | None = None):
     """Open an HEVC file with optional PyAV hardware acceleration."""
     excluded = set(exclude_devices) if exclude_devices else set()
-    if decode_mode in ("auto", "hardware"):
+    try_hw = decode_mode == "hardware" or (decode_mode == "auto" and not _auto_prefers_cpu())
+    if try_hw:
         hwaccel_cls = _hwaccel_class()
         if hwaccel_cls is not None:
             for device in available_hw_decoders():
@@ -265,7 +298,8 @@ def _open_file_container(av, path: Path, decode_mode: str, *, exclude_devices: s
     except Exception:
         stream.close()
         raise
-    return stream, container, "software", decode_mode == "hardware"
+    backend = "software_fast" if decode_mode == "fast" else "software"
+    return stream, container, backend, decode_mode == "hardware"
 
 
 class VideoReceiver:
@@ -277,6 +311,11 @@ class VideoReceiver:
         _validate_decode_mode(options.decode_mode)
         if not math.isfinite(options.file_fps) or not 1 <= options.file_fps <= 120:
             raise ValueError("离线视频帧率须在 1–120 Hz")
+        if options.target_fps is not None and (
+                isinstance(options.target_fps, bool)
+                or not isinstance(options.target_fps, int)
+                or not 1 <= options.target_fps <= 120):
+            raise ValueError("目标显示帧率须为 1–120 整数，或 None")
         for value in (options.bus, options.address):
             if value is not None and (not isinstance(value, int) or not 0 <= value <= 255):
                 raise ValueError("USB BUS/ADDRESS 须在 0–255；libusb-win32 的 BUS 可以为 0")
@@ -299,6 +338,8 @@ class VideoReceiver:
         self._last_keyframe_request = 0.0
         self._failed_hw_devices: set[str] = set()
         self._mode_change = False
+        self._reformatter = None
+        self._last_publish_at = 0.0
 
     @staticmethod
     def _validate_display_size(max_size):
@@ -311,6 +352,14 @@ class VideoReceiver:
         self._validate_display_size(max_size)
         with self._lock:
             self.options = replace(self.options, max_size=max_size)
+
+    def set_target_fps(self, target_fps: int | None):
+        """Throttle RGB color conversion to match display cadence when not recording."""
+        if target_fps is not None and (
+                isinstance(target_fps, bool) or not isinstance(target_fps, int) or not 1 <= target_fps <= 120):
+            raise ValueError("目标显示帧率须为 1–120 整数，或 None")
+        with self._lock:
+            self.options = replace(self.options, target_fps=target_fps)
 
     def set_decode_mode(self, decode_mode: str):
         """Switch HEVC decode mode live without restarting USB reception."""
@@ -404,21 +453,42 @@ class VideoReceiver:
                     self._reader_error = f"关闭视频 USB 失败：{error}"
             self._reader_done.set()
 
+    def _reformat_rgb24(self, frame, width: int, height: int):
+        # Reuse a single SwsContext with FAST_BILINEAR for real PyAV frames.
+        if type(frame).__module__.startswith("av."):
+            if self._reformatter is None:
+                from av.video.reformatter import VideoReformatter
+                self._reformatter = VideoReformatter()
+            return self._reformatter.reformat(
+                frame, width=width, height=height, format="rgb24", interpolation="FAST_BILINEAR",
+            )
+        return frame.reformat(width=width, height=height, format="rgb24")
+
     def _publish(self, frame, decoded_count=1):
         with self._lock:
             max_size = self.options.max_size
         ratio = min(1.0, max_size[0] / frame.width,
                     max_size[1] / frame.height) if max_size else 1.0
         width, height = max(1, int(frame.width * ratio)), max(1, int(frame.height * ratio))
-        rgb = frame.reformat(width=width, height=height, format="rgb24")
+        rgb = self._reformat_rgb24(frame, width, height)
         plane = rgb.planes[0]
-        raw = bytes(plane)
         stride, row = plane.line_size, width * 3
-        if stride < row or len(raw) < stride * height:
+        if stride < row:
             raise RuntimeError("视频 RGB 平面长度异常")
-        pixels = raw[:row * height] if stride == row else b"".join(
-            memoryview(raw)[y * stride:y * stride + row] for y in range(height))
+        if stride == row:
+            raw = bytes(plane)
+            if len(raw) < row * height:
+                raise RuntimeError("视频 RGB 平面长度异常")
+            pixels = raw if len(raw) == row * height else raw[:row * height]
+        else:
+            raw = bytes(plane)
+            if len(raw) < stride * height:
+                raise RuntimeError("视频 RGB 平面长度异常")
+            mv = memoryview(raw)
+            pixels = b"".join(mv[y * stride:y * stride + row] for y in range(height))
+            mv.release()
         now = time.monotonic()
+        self._last_publish_at = now
         with self._lock:
             count = self._status.frames_decoded + decoded_count
             self._latest = VideoFrame(pixels, width, height, count, now)
@@ -442,7 +512,7 @@ class VideoReceiver:
             excluded = set(self._failed_hw_devices)
         if self._custom_decoder_factory is not None:
             codec = self._custom_decoder_factory()
-            backend = "software" if mode == "software" else "custom"
+            backend = "software" if mode == "software" else ("software_fast" if mode == "fast" else "custom")
             return codec, mode, backend, False, mode_changed
         codec, backend, fallback = _create_decoder(mode, exclude_devices=excluded)
         return codec, mode, backend, fallback, mode_changed
@@ -462,6 +532,8 @@ class VideoReceiver:
             raise
         self._request_iframe()
         pending_bytes = 0
+        deferred_frame = None
+        deferred_count = 0
         while not self._stop.is_set():
             if self._reader_error:
                 raise RuntimeError(self._reader_error)
@@ -473,6 +545,8 @@ class VideoReceiver:
             if self._reset.is_set():
                 codec, mode, backend, fallback, mode_changed = self._open_usb_decoder()
                 pending_bytes = 0
+                deferred_frame = None
+                deferred_count = 0
                 if fallback:
                     message = _HW_FALLBACK_MESSAGE
                 elif mode_changed:
@@ -483,9 +557,14 @@ class VideoReceiver:
                           decode_mode=mode, decode_backend=backend,
                           decode_fallback=fallback, message=message)
                 self._request_iframe()
+            wait_timeout = 0.015 if deferred_frame is not None else 0.1
             try:
-                received_at, data = self._queue.get(timeout=0.1)
+                received_at, data = self._queue.get(timeout=wait_timeout)
             except queue.Empty:
+                if deferred_frame is not None:
+                    self._publish(deferred_frame, deferred_count)
+                    deferred_frame = None
+                    deferred_count = 0
                 if self._reader_done.is_set():
                     break
                 if not self.status.last_frame or time.monotonic() - self.status.last_frame > 2:
@@ -494,29 +573,62 @@ class VideoReceiver:
             if time.monotonic() - received_at > 0.5:
                 self._reset.set()
                 self._drain()
+                deferred_frame = None
+                deferred_count = 0
                 continue
-            pending_bytes += len(data)
+            # Coalesce immediately available burst chunks so swscale runs only once on the latest frame.
+            chunks = [data]
+            for _ in range(15):
+                try:
+                    extra_at, extra = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if time.monotonic() - extra_at > 0.5:
+                    self._reset.set()
+                    self._drain()
+                    chunks.clear()
+                    deferred_frame = None
+                    deferred_count = 0
+                    break
+                chunks.append(extra)
+            if not chunks:
+                continue
             try:
-                packets = codec.parse(data)
                 latest, decoded_count = None, 0
-                for packet in packets:
-                    pending_bytes = 0
-                    frames = codec.decode(packet)
-                    if frames:
-                        latest = frames[-1]
-                        decoded_count += len(frames)
+                for chunk in chunks:
+                    pending_bytes += len(chunk)
+                    packets = codec.parse(chunk)
+                    for packet in packets:
+                        pending_bytes = 0
+                        frames = codec.decode(packet)
+                        if frames:
+                            latest = frames[-1]
+                            decoded_count += len(frames)
                 if latest is not None:
-                    if backend not in ("software", "custom") and getattr(codec, "is_hwaccel", True) is False:
+                    if backend not in ("software", "software_fast", "custom") and getattr(codec, "is_hwaccel", True) is False:
                         backend = "software"
                         fallback = mode == "hardware"
                         update = {"decode_backend": backend, "decode_fallback": fallback}
                         if fallback:
                             update["message"] = _HW_FALLBACK_MESSAGE
                         self._set(**update)
-                    self._publish(latest, decoded_count)
+                    with self._lock:
+                        target_fps = self.options.target_fps
+                    min_interval = (0.8 / target_fps) if target_fps else 0.0
+                    now = time.monotonic()
+                    if min_interval > 0.0 and self._last_publish_at > 0.0 and (now - self._last_publish_at) < min_interval:
+                        # Skip redundant RGB conversion while waiting for next display slot; keep latest frame ready.
+                        deferred_frame = latest
+                        deferred_count += decoded_count
+                    else:
+                        self._publish(latest, decoded_count + deferred_count)
+                        deferred_frame = None
+                        deferred_count = 0
             except Exception:
                 self._set(decode_errors=self.status.decode_errors + 1)
-                if backend not in ("software", "custom"):
+                deferred_frame = None
+                deferred_count = 0
+                if backend not in ("software", "software_fast", "custom"):
                     with self._lock:
                         self._failed_hw_devices.add(backend)
                 self._reset.set()
@@ -546,12 +658,12 @@ class VideoReceiver:
                     reopen = True
                 else:
                     video = container.streams.video[0]
-                    if backend == "software":
-                        video.codec_context.thread_count = 1
+                    if backend in ("software", "software_fast"):
+                        _configure_cpu_context(av, video.codec_context, fast=(backend == "software_fast"))
                     for frame in container.decode(video):
                         if self._stop.is_set():
                             return
-                        if backend != "software" and getattr(video.codec_context, "is_hwaccel", True) is False:
+                        if backend not in ("software", "software_fast") and getattr(video.codec_context, "is_hwaccel", True) is False:
                             backend = "software"
                             fallback = mode == "hardware"
                             self._set(decode_backend=backend, decode_fallback=fallback,
@@ -572,7 +684,7 @@ class VideoReceiver:
                             reopen = True
                             break
             except Exception:
-                if backend != "software":
+                if backend not in ("software", "software_fast"):
                     self._set(decode_errors=self.status.decode_errors + 1)
                     with self._lock:
                         self._failed_hw_devices.add(backend)

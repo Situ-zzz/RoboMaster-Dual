@@ -1,4 +1,4 @@
-RoboMaster Dual 1.6.0 — Windows x64
+RoboMaster Dual 1.6.1 — Windows x64
 
 完整解压后双击 RoboMaster-Dual.exe。保留 _internal 文件夹，无需安装 Python。
 
