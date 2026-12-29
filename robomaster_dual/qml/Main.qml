@@ -7,7 +7,7 @@ import RoboMaster 1.0
 ApplicationWindow {
     id: window
     objectName: "mainWindow"
-    visible: true
+    visible: false
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint | Qt.WindowSystemMenuHint
     width: 1280; height: 800
     minimumWidth: 640; minimumHeight: 480
@@ -621,45 +621,98 @@ ApplicationWindow {
     Rectangle {
         id: updateBanner
         objectName: "updateBanner"
+        property bool inProgress: AppState.value.update.phase === "downloading" || AppState.value.update.phase === "verifying" || AppState.value.update.phase === "extracting" || AppState.value.update.phase === "installing"
         anchors { horizontalCenter: parent.horizontalCenter; top: window.videoFullscreen ? parent.top : header.bottom; topMargin: window.videoFullscreen ? 58 : 10 }
-        width: Math.min(window.width - 32, updateRow.implicitWidth + 28)
-        height: 46
+        width: Math.min(window.width - 32, Math.max(updateRow.implicitWidth + 28, inProgress ? 440 : 0))
+        height: inProgress ? 58 : 48
         visible: AppState.value.update.bannerVisible && (!window.videoFullscreen || window.fullscreenHudVisible) && !AppState.value.noticeVisible
         radius: 12
         color: Theme.panel
         border.color: Theme.accent
         border.width: 1
         z: 6
-        RowLayout {
-            id: updateRow
+        ColumnLayout {
             anchors.fill: parent
             anchors.leftMargin: 14
             anchors.rightMargin: 8
-            spacing: 10
-            Rectangle { width: 8; height: 8; radius: 4; color: Theme.accent }
-            LabelText {
-                id: updateBannerText
-                Layout.maximumWidth: Math.max(160, window.width - 260)
-                text: AppState.value.update.message
-                font.pixelSize: 13
-                font.weight: Font.Medium
+            anchors.topMargin: 6
+            anchors.bottomMargin: 6
+            spacing: 5
+            RowLayout {
+                id: updateRow
+                Layout.fillWidth: true
+                spacing: 8
+                Rectangle { width: 8; height: 8; radius: 4; color: Theme.accent }
+                LabelText {
+                    id: updateBannerText
+                    Layout.maximumWidth: Math.max(150, window.width - 360)
+                    text: AppState.value.update.message + (updateBanner.inProgress && AppState.value.update.detail ? " · " + AppState.value.update.detail : "")
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
+                Item { Layout.fillWidth: true }
+                ActionButton {
+                    objectName: "updateBannerAutoInstall"
+                    visible: AppState.value.update.phase === "available" && AppState.value.update.canAutoUpdate
+                    text: "自动更新"
+                    primary: true
+                    font.pixelSize: 12
+                    implicitHeight: 32
+                    onClicked: bridge.startAutoUpdate()
+                }
+                ActionButton {
+                    objectName: "updateBannerCancel"
+                    visible: AppState.value.update.phase === "downloading"
+                    text: "取消"
+                    font.pixelSize: 12
+                    implicitHeight: 32
+                    onClicked: bridge.cancelAutoUpdate()
+                }
+                ActionButton {
+                    objectName: "updateBannerUpgrade"
+                    visible: AppState.value.update.phase === "available"
+                    text: AppState.value.update.canAutoUpdate ? "手动下载" : "前往 GitHub 下载"
+                    primary: AppState.value.update.phase === "available" && !AppState.value.update.canAutoUpdate
+                    font.pixelSize: 12
+                    implicitHeight: 32
+                    onClicked: bridge.openUpdateUrl()
+                }
+                ActionButton {
+                    objectName: "updateBannerClose"
+                    visible: AppState.value.update.phase === "available"
+                    symbol: "close"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    Accessible.name: "关闭更新提示"
+                    Accessible.description: "暂不提示"
+                    onClicked: bridge.dismissUpdateBanner()
+                }
             }
-            ActionButton {
-                objectName: "updateBannerUpgrade"
-                text: "前往 GitHub 升级"
-                primary: true
-                font.pixelSize: 12
-                implicitHeight: 32
-                onClicked: bridge.openUpdateUrl()
-            }
-            ActionButton {
-                objectName: "updateBannerClose"
-                symbol: "close"
-                implicitWidth: 32
-                implicitHeight: 32
-                Accessible.name: "关闭更新提示"
-                Accessible.description: "暂不提示"
-                onClicked: bridge.dismissUpdateBanner()
+            Rectangle {
+                visible: updateBanner.inProgress
+                Layout.fillWidth: true
+                Layout.rightMargin: 6
+                height: 4
+                radius: 2
+                color: Theme.raised
+                clip: true
+                Rectangle {
+                    height: parent.height
+                    radius: 2
+                    color: Theme.accent
+                    width: AppState.value.update.progress >= 0 ? parent.width * Math.max(0.03, Math.min(1, AppState.value.update.progress)) : parent.width * 0.35
+                    x: AppState.value.update.progress >= 0 ? 0 : bannerPulse.value * (parent.width - width)
+                    QtObject {
+                        id: bannerPulse
+                        property real value: 0
+                        SequentialAnimation on value {
+                            running: updateBanner.visible && updateBanner.inProgress && AppState.value.update.progress < 0 && !Theme.reduced
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 0; to: 1; duration: 900; easing.type: Easing.InOutSine }
+                            NumberAnimation { from: 1; to: 0; duration: 900; easing.type: Easing.InOutSine }
+                        }
+                    }
+                }
             }
         }
     }

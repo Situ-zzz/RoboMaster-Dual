@@ -419,23 +419,87 @@ Item {
                     wrapMode: Text.Wrap
                     elide: Text.ElideNone
                     font.pixelSize: 12
-                    color: AppState.value.update.phase === "error" ? Theme.danger : AppState.value.update.phase === "up_to_date" ? Theme.good : AppState.value.update.phase === "available" ? Theme.accent : Theme.muted
+                    color: AppState.value.update.phase === "error" ? Theme.danger : AppState.value.update.phase === "up_to_date" ? Theme.good : (AppState.value.update.phase === "available" || AppState.value.update.busy) ? Theme.accent : Theme.muted
+                }
+                LabelText {
+                    objectName: "updateDetailLabel"
+                    visible: AppState.value.update.detail.length > 0
+                    Layout.fillWidth: true
+                    text: AppState.value.update.detail
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    font.pixelSize: 11
+                    color: Theme.muted
+                }
+                Rectangle {
+                    id: settingsUpdateProgress
+                    objectName: "updateProgressBar"
+                    property bool active: AppState.value.update.phase === "downloading" || AppState.value.update.phase === "verifying" || AppState.value.update.phase === "extracting" || AppState.value.update.phase === "installing"
+                    visible: active
+                    Layout.fillWidth: true
+                    height: 6
+                    radius: 3
+                    color: Theme.raised
+                    clip: true
+                    Rectangle {
+                        height: parent.height
+                        radius: 3
+                        color: Theme.accent
+                        width: AppState.value.update.progress >= 0 ? parent.width * Math.max(0.03, Math.min(1, AppState.value.update.progress)) : parent.width * 0.35
+                        x: AppState.value.update.progress >= 0 ? 0 : settingsPulse.value * (parent.width - width)
+                        QtObject {
+                            id: settingsPulse
+                            property real value: 0
+                            SequentialAnimation on value {
+                                running: settingsUpdateProgress.visible && AppState.value.update.progress < 0 && !Theme.reduced
+                                loops: Animation.Infinite
+                                NumberAnimation { from: 0; to: 1; duration: 900; easing.type: Easing.InOutSine }
+                                NumberAnimation { from: 1; to: 0; duration: 900; easing.type: Easing.InOutSine }
+                            }
+                        }
+                    }
                 }
                 ActionButton {
                     objectName: "checkUpdateButton"
                     symbol: "refresh"
                     text: AppState.value.update.phase === "checking" ? "正在检查更新…" : "检查更新"
-                    enabled: AppState.value.update.phase !== "checking"
+                    enabled: !AppState.value.update.busy
                     Layout.fillWidth: true
                     onClicked: bridge.checkUpdates()
                 }
                 ActionButton {
+                    objectName: "settingsAutoUpdateButton"
+                    visible: (AppState.value.update.phase === "available" || (AppState.value.update.phase === "error" && AppState.value.update.latest.length > 0)) && AppState.value.update.canAutoUpdate
+                    primary: true
+                    text: AppState.value.update.phase === "error" ? "重新自动下载并安装 v" + AppState.value.update.latest : "自动下载并安装 v" + AppState.value.update.latest
+                    Layout.fillWidth: true
+                    onClicked: bridge.startAutoUpdate()
+                }
+                ActionButton {
+                    objectName: "cancelUpdateButton"
+                    visible: AppState.value.update.phase === "downloading"
+                    destructive: true
+                    text: "取消自动下载"
+                    Layout.fillWidth: true
+                    onClicked: bridge.cancelAutoUpdate()
+                }
+                ActionButton {
                     objectName: "settingsUpgradeButton"
-                    visible: AppState.value.update.phase === "available" || AppState.value.update.phase === "error"
-                    primary: AppState.value.update.phase === "available"
-                    text: AppState.value.update.phase === "available" ? "前往 GitHub 升级" : "打开 GitHub 发布页"
+                    visible: AppState.value.update.phase === "available" || AppState.value.update.phase === "downloading" || AppState.value.update.phase === "error"
+                    primary: AppState.value.update.phase === "available" && !AppState.value.update.canAutoUpdate
+                    text: AppState.value.update.phase === "error" && AppState.value.update.latest.length === 0 ? "打开 GitHub 发布页" : "前往 GitHub 下载压缩包"
                     Layout.fillWidth: true
                     onClicked: bridge.openUpdateUrl()
+                }
+                LabelText {
+                    visible: AppState.value.update.phase === "available" || AppState.value.update.busy || !AppState.value.update.canAutoUpdate
+                    Layout.fillWidth: true
+                    text: AppState.value.update.canAutoUpdate ? "自动更新会校验 SHA-256 并在退出后自动替换重启，所有个人设置均会保留。" : AppState.value.update.autoUpdateReason
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                    font.pixelSize: 11
+                    color: Theme.muted
+                    lineHeight: 1.4
                 }
             }
         }

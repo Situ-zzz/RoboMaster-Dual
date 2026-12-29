@@ -35,7 +35,16 @@ from .shortcuts import (
     format_qt_event,
     validate_shortcut_binding,
 )
-from .updater import LATEST_RELEASE_PAGE_URL, UpdateInfo, check_for_updates, safe_release_url
+from .updater import (
+    LATEST_RELEASE_PAGE_URL,
+    UpdateCancelled,
+    UpdateInfo,
+    apply_prepared_update,
+    check_for_updates,
+    detect_install_environment,
+    download_and_verify_update,
+    safe_release_url,
+)
 
 VIDEO_QUALITIES = [('原始', None), ('540p', (960, 540)), ('720p', (1280, 720)), ('1080p', (1920, 1080))]
 DISPLAY_RATES = [15, 30, 60]
@@ -53,6 +62,18 @@ def _format_duration(seconds: float) -> str:
     if hours:
         return f'{hours:02d}:{minutes:02d}:{secs:02d}'
     return f'{minutes:02d}:{secs:02d}'
+
+
+def _format_bytes_mb(value: int) -> str:
+    return f'{value / (1024 * 1024):.1f} MB'
+
+
+def _format_speed(bps: float) -> str:
+    if bps >= 1024 * 1024:
+        return f'{bps / (1024 * 1024):.1f} MB/s'
+    if bps >= 1024:
+        return f'{bps / 1024:.0f} KB/s'
+    return ''
 
 
 def _format_decode_label(backend: str, fallback: bool = False) -> tuple[str, bool]:
@@ -294,9 +315,16 @@ class Bridge(QObject):
                 'latest': owner.update_latest,
                 'url': owner.update_url,
                 'message': owner.update_message,
-                'bannerVisible': bool(owner.update_phase == 'available'
-                                      and not owner.update_banner_dismissed
-                                      and not owner.capture),
+                'detail': owner.update_detail,
+                'progress': round(owner.update_progress, 4),
+                'canAutoUpdate': owner.install_env.can_auto_update,
+                'autoUpdateReason': owner.install_env.reason,
+                'busy': owner.update_phase in ('checking', 'downloading', 'verifying', 'extracting', 'installing'),
+                'bannerVisible': bool(
+                    owner.update_phase in ('available', 'downloading', 'verifying', 'extracting', 'installing')
+                    and not owner.update_banner_dismissed
+                    and not owner.capture
+                ),
             },
         }
         if state != self.snapshot:
@@ -368,6 +396,14 @@ class Bridge(QObject):
     @Slot()
     def openUpdateUrl(self):
         self.owner.open_update_url()
+
+    @Slot()
+    def startAutoUpdate(self):
+        self.owner.start_auto_update()
+
+    @Slot()
+    def cancelAutoUpdate(self):
+        self.owner.cancel_auto_update()
 
     @Slot()
     def dismissUpdateBanner(self):
@@ -474,10 +510,14 @@ class Bridge(QObject):
 
 class App(QObject):
     def __init__(self, options: Options, controller_factory=None, motion_factory=None,
-                 update_checker=None, url_opener=None, capture_dir=None):
+                 update_checker=None, url_opener=None, capture_dir=None,
+                 update_downloader=None, update_applier=None, install_env=None):
         super().__init__()
         if sys.platform.startswith('linux') and os.environ.get('DISPLAY'):
             os.environ.setdefault('QT_QPA_PLATFORM', 'xcb')
+        if sys.platform == 'win32':
+            # Prevent Windows DWM / AMD D3D11 FLIP_DISCARD DirectFlip fullscreen blackout stalls.
+            os.environ.setdefault('QT_D3D_NO_FLIP', '1')
         os.environ.setdefault('QT_QUICK_CONTROLS_STYLE', 'Basic')
         # Python-painted items share the GUI thread; avoid a render-thread/GIL
         # lock inversion during native resize, capture and window screenshots.
@@ -525,6 +565,9 @@ class App(QObject):
         self.controller_factory = controller_factory or DualController
         self.motion_factory = motion_factory or relative_motion
         self.update_checker = update_checker or check_for_updates
+        self.update_downloader = update_downloader or download_and_verify_update
+        self.update_applier = update_applier or apply_prepared_update
+        self.install_env = install_env or detect_install_environment()
         self.url_opener = url_opener or (lambda url: QDesktopServices.openUrl(QUrl(url)))
         self.capture_dir = Path(capture_dir) if capture_dir is not None else None
         self.controller = self.video = self.motion = None
@@ -549,15 +592,21 @@ class App(QObject):
         self._observed_decode_fallback = False
         self._physical_keys = {}
         self._physical_buttons = set()
+        self._consumed_shortcut_keys = set()
         self._ports_queue = queue.SimpleQueue()
         self._scan_thread = None
         self._update_queue = queue.SimpleQueue()
         self._update_thread = None
+        self._update_download_queue = queue.SimpleQueue()
+        self._update_download_thread = None
+        self._update_cancel = threading.Event()
         self._media_queue = queue.SimpleQueue()
         self.update_phase = 'idle'
         self.update_latest = ''
         self.update_url = LATEST_RELEASE_PAGE_URL
         self.update_message = f'当前版本 v{__version__} · 点击检查 GitHub 更新'
+        self.update_detail = ''
+        self.update_progress = -1.0
         self.update_banner_dismissed = False
         self.devices = []
         self.values = {
@@ -638,15 +687,18 @@ class App(QObject):
         if not self.engine.rootObjects():
             raise RuntimeError('Qt Quick 界面加载失败：'+'; '.join(self.qml_errors))
         self.window = self.engine.rootObjects()[0]
+        if sys.platform == 'win32':
+            # Prevent Windows DWM / Direct3D11 exclusive-fullscreen scanout blackout on F10/F11.
+            self.window.setProperty('_q_has_border_in_fullscreen', True)
         if not self.app_icon.isNull():
             self.window.setIcon(self.app_icon)
-        _apply_windows_rounded_corners(self.window)
         self.video_item = self.window.findChild(VideoItem, 'videoSurface')
         self.video_item.fit_mode = self.video_fit
         # The software renderer uses fast scaling to keep input service timely.
         self.video_item.smooth_scaling = not self.software
         self.video_item.setSmooth(not self.software)
         self._apply_saved_window_geometry()
+        _apply_windows_rounded_corners(self.window)
         self.window.activeChanged.connect(self._focus_changed)
         self.window.visibilityChanged.connect(self._visibility_changed)
         self.window.widthChanged.connect(self._geometry_changed)
@@ -685,6 +737,8 @@ class App(QObject):
             self.window.resize(width, height)
         if self.window_maximized and not self.options.smoke_seconds:
             self.window.showMaximized()
+        else:
+            self.window.show()
 
     def _workspace_payload(self):
         return {
@@ -789,9 +843,13 @@ class App(QObject):
     def check_updates(self, manual=True):
         if self._closing or (self._update_thread and self._update_thread.is_alive()):
             return
+        if self._update_download_thread and self._update_download_thread.is_alive():
+            return
         if manual:
             self.update_phase = 'checking'
             self.update_message = '正在连接 GitHub 检查最新版本…'
+            self.update_detail = ''
+            self.update_progress = -1.0
             self.update_banner_dismissed = False
             self.bridge.publish()
         def worker():
@@ -806,6 +864,62 @@ class App(QObject):
             self._update_queue.put((manual, info))
         self._update_thread = threading.Thread(target=worker, name='ui-update-check', daemon=True)
         self._update_thread.start()
+
+    def start_auto_update(self):
+        if self._closing:
+            return
+        if self._update_download_thread and self._update_download_thread.is_alive():
+            return
+        if not self.install_env.can_auto_update:
+            self.tell(self.install_env.reason or '当前环境不支持自动安装，请前往 GitHub 手动下载', True)
+            return
+        target = self.update_latest
+        if not target:
+            self.tell('请先检查并确认可用新版本', True)
+            return
+        if self.capture:
+            self.end_capture('正在准备自动更新，控制已释放')
+        self._update_cancel = threading.Event()
+        cancel_evt = self._update_cancel
+        self.update_phase = 'downloading'
+        self.update_progress = 0.0
+        self.update_detail = '正在连接 GitHub 下载校验文件…'
+        self.update_message = f'正在下载 v{target}…'
+        self.update_banner_dismissed = False
+        self.bridge.publish()
+
+        def on_progress(stage, downloaded, total, speed_bps):
+            self._update_download_queue.put(('progress', stage, int(downloaded), int(total), float(speed_bps)))
+
+        def worker():
+            try:
+                prepared = self.update_downloader(
+                    target,
+                    self.install_env.platform,
+                    current_version=__version__,
+                    cancel_event=cancel_evt,
+                    on_progress=on_progress,
+                )
+                self._update_download_queue.put(('ready', prepared))
+            except UpdateCancelled as err:
+                self._update_download_queue.put(('cancelled', str(err)))
+            except Exception as err:
+                self._update_download_queue.put(('error', str(err)))
+
+        self._update_download_thread = threading.Thread(
+            target=worker, name='ui-update-download', daemon=True,
+        )
+        self._update_download_thread.start()
+
+    def cancel_auto_update(self):
+        if self._update_download_thread and self._update_download_thread.is_alive():
+            self._update_cancel.set()
+            self.update_detail = '正在取消下载…'
+            self.bridge.publish()
+
+    def _finish_update_exit(self):
+        if not self._closing:
+            self.window.close()
 
     def open_update_url(self):
         url = safe_release_url(self.update_url)
@@ -1095,6 +1209,7 @@ class App(QObject):
             self.end_capture('窗口已失焦，控制已释放', show_toast=self.capture)
             self._physical_keys.clear()
             self._physical_buttons.clear()
+            self._consumed_shortcut_keys.clear()
 
     def _visibility_changed(self):
         if self._closing:
@@ -1148,6 +1263,8 @@ class App(QObject):
             self.window.showMaximized()
         else:
             self.window.showNormal()
+        self.window.update()
+        self.window.requestUpdate()
 
     def set_window_fullscreen(self, enabled):
         enabled = bool(enabled)
@@ -1169,6 +1286,8 @@ class App(QObject):
             self.bridge.publish()
             if self.window.visibility() != QQuickWindow.Visibility.FullScreen:
                 self.window.showFullScreen()
+            self.window.update()
+            self.window.requestUpdate()
         else:
             if not self.window_fullscreen and not self.video_fullscreen and (
                     self.window.visibility() != QQuickWindow.Visibility.FullScreen):
@@ -1197,6 +1316,8 @@ class App(QObject):
             self.bridge.publish()
             if self.window.visibility() != QQuickWindow.Visibility.FullScreen:
                 self.window.showFullScreen()
+            self.window.update()
+            self.window.requestUpdate()
         else:
             self.end_capture('已退出图传全屏，控制已释放', show_toast=False)
             if self._video_return_to_window_fullscreen:
@@ -1204,6 +1325,8 @@ class App(QObject):
                 self.video_fullscreen = False
                 self.window_fullscreen = True
                 self.bridge.publish()
+                self.window.update()
+                self.window.requestUpdate()
             else:
                 self._restore_window_mode()
 
@@ -1268,8 +1391,68 @@ class App(QObject):
             self.update_latest = info.latest_version
             self.update_url = safe_release_url(info.release_url)
             self.update_message = info.message
+            self.update_detail = ''
+            self.update_progress = -1.0
             if info.phase == 'available':
                 self.update_banner_dismissed = False
+        while not self._update_download_queue.empty():
+            event = self._update_download_queue.get()
+            kind = event[0]
+            if kind == 'progress':
+                _, stage, downloaded, total, speed_bps = event
+                self.update_phase = stage
+                if stage == 'downloading':
+                    if total > 0:
+                        pct = min(1.0, max(0.0, downloaded / total))
+                        self.update_progress = pct
+                        speed_txt = _format_speed(speed_bps)
+                        self.update_message = f'正在下载 v{self.update_latest}… {round(pct * 100)}%'
+                        self.update_detail = (
+                            f'{_format_bytes_mb(downloaded)} / {_format_bytes_mb(total)}'
+                            + (f' · {speed_txt}' if speed_txt else '')
+                        )
+                    else:
+                        self.update_progress = -1.0
+                        self.update_message = f'正在下载 v{self.update_latest}…'
+                        self.update_detail = _format_bytes_mb(downloaded) if downloaded else '正在连接下载服务器…'
+                elif stage == 'verifying':
+                    self.update_progress = -1.0
+                    self.update_message = f'正在校验 v{self.update_latest} 完整性 (SHA-256)…'
+                    self.update_detail = _format_bytes_mb(total) if total else ''
+                elif stage == 'extracting':
+                    self.update_progress = -1.0
+                    self.update_message = f'校验通过，正在解压 v{self.update_latest}…'
+                    self.update_detail = '正在核验安装包文件清单'
+            elif kind == 'cancelled':
+                self.update_phase = 'available'
+                self.update_progress = -1.0
+                self.update_detail = ''
+                self.update_message = f'发现新版本 v{self.update_latest}（当前 v{__version__}）'
+                self.tell('已取消自动下载，可随时重试或前往 GitHub 手动下载')
+            elif kind == 'error':
+                self.update_phase = 'error'
+                self.update_progress = -1.0
+                self.update_detail = ''
+                self.update_message = event[1]
+                self.tell(event[1], True)
+            elif kind == 'ready':
+                prepared = event[1]
+                if self.capture:
+                    self.end_capture('更新已就绪，控制已释放', show_toast=False)
+                self.update_phase = 'installing'
+                self.update_progress = 1.0
+                self.update_message = f'v{prepared.version} 已准备就绪，正在退出并安装重启…'
+                self.update_detail = '所有个人设置均会保留'
+                self.bridge.publish()
+                try:
+                    self.update_applier(prepared, self.install_env)
+                    QTimer.singleShot(150, self._finish_update_exit)
+                except Exception as err:
+                    self.update_phase = 'error'
+                    self.update_progress = -1.0
+                    self.update_detail = ''
+                    self.update_message = f'无法启动自动安装：{err}'
+                    self.tell(self.update_message, True)
         while not self._media_queue.empty():
             event = self._media_queue.get()
             if event[0] == 'screenshot':
@@ -1392,6 +1575,8 @@ class App(QObject):
         return 'TextInput' in name or 'TextField' in name or 'TextEdit' in name
 
     def _dispatch_shortcut(self, action: str):
+        if self._closing:
+            return
         if action == 'capture':
             self.toggle_capture()
         elif action == 'settings':
@@ -1437,6 +1622,9 @@ class App(QObject):
                 self.save_workspace()
                 self.tell(f'已将「{ACTION_LABELS[action]}」快捷键设为 {result}')
                 return True
+            if not down and key in self._consumed_shortcut_keys:
+                self._consumed_shortcut_keys.discard(key)
+                return True
             if down:
                 combo = format_qt_event(key, event.modifiers())
                 if combo:
@@ -1447,7 +1635,12 @@ class App(QObject):
                         safe_in_text = (combo == 'Esc' or combo.startswith(('F', 'Alt+'))
                                         or (combo.startswith('Ctrl+') and matched != 'capture'))
                         if not in_text or safe_in_text:
-                            self._dispatch_shortcut(matched)
+                            self._consumed_shortcut_keys.add(key)
+                            if matched in ('window_fullscreen', 'video_fullscreen'):
+                                # Defer window-state transitions until Win32 WM_KEYDOWN/WM_SYSKEYDOWN returns cleanly.
+                                QTimer.singleShot(0, lambda action=matched: self._dispatch_shortcut(action))
+                            else:
+                                self._dispatch_shortcut(matched)
                             return True
             bits = {getattr(Qt.Key, 'Key_'+value.name): int(value) for value in Key if value not in (Key.SHIFT, Key.CTRL)}
             bits.update({Qt.Key.Key_Shift: int(Key.SHIFT), Qt.Key.Key_Control: int(Key.CTRL)})
@@ -1492,6 +1685,7 @@ class App(QObject):
                         or self.preferences_writer.alive
                         or self.workspace_writer.alive)
         self._closing = True
+        self._update_cancel.set()
         self.end_capture('正在退出，控制已释放', show_toast=False)
         for timer in (self.heartbeat_timer, self.status_timer, self.video_timer,
                       self.scan_timer, self.preferences_timer, self.workspace_timer):
